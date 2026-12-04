@@ -539,13 +539,20 @@ func (g *GRPCServer) refreshServerIfServed() {
 	}
 }
 
-// recycleListeners initializes the listeners that have no net listener yet and reopens the one on the port, and stops if a listener fails to initialize.
+// recycleListeners initializes the listeners that have no net listener yet and reopens the one on the port. A listener
+// that fails to initialize is left out of what the server serves, and the others are not held back by it. The default
+// listener is the exception to being left out when its port is in use: it takes the next port that is free.
 func (g *GRPCServer) recycleListeners(port int) {
 	for _, l := range g.listenerList() {
 		if l.Listener == nil {
-			if !l.InitListener() {
-				log.Printf("Aboring GRPC operation for failed listener [%s]", l.ListenerID)
-				return
+			opened := false
+			if l == listeners.DefaultGRPCListener {
+				opened = listeners.BindDefaultGRPCListener()
+			} else {
+				opened = l.InitListener()
+			}
+			if !opened {
+				log.Printf("GRPC listener [%s] on port [%d] failed to open, and is left out of the server", l.ListenerID, l.Port)
 			}
 		} else if l.Port == port {
 			if !l.ReopenListener() {
@@ -588,6 +595,10 @@ func (g *GRPCServer) start() {
 	ls := g.listenerList()
 	serving := make([]net.Listener, 0, len(ls))
 	for _, l := range ls {
+		if l.Listener == nil {
+			// It failed to open, and serving on it is a nil dereference.
+			continue
+		}
 		msg += fmt.Sprintf(" [%d]", l.Port)
 		serving = append(serving, l.Listener)
 	}

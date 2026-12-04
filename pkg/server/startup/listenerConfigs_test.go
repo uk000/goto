@@ -526,3 +526,85 @@ func TestRemoveConfigsStillClosesAPortThatIsNotAStartupPort(t *testing.T) {
 		t.Errorf("the startup port %d, which the config had nothing to do with, is not open", startupPort)
 	}
 }
+
+// ---- UDP listeners ----
+
+// udpListenerYAML is a config of udp listeners (udps ones for the ports that are given as secure) that are opened.
+func udpListenerYAML(plain []int, secure []int) string {
+	var b strings.Builder
+	b.WriteString("listeners:\n")
+	for _, p := range plain {
+		fmt.Fprintf(&b, "  %d:\n    protocol: udp\n    open: true\n", p)
+	}
+	for _, p := range secure {
+		fmt.Fprintf(&b, "  %d:\n    protocol: udps\n", p)
+	}
+	return b.String()
+}
+
+// udpPortIsFree tells if the UDP port can be bound, which it can't while a listener that was dropped without being closed holds it.
+func udpPortIsFree(port int) bool {
+	c, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+func TestLoadConfigOpensUDPListenersAndTheRemovalOfTheFileClosesThem(t *testing.T) {
+	resetState(t)
+	plain, secure := newPort(), newPort()
+	removeListenersAfter(t, plain, secure)
+	loadConfig(parse(t, "udp.yaml", udpListenerYAML([]int{plain}, []int{secure})))
+
+	l := mustListener(t, plain)
+	if !l.IsUDP || !l.Open || l.UDPConn == nil || l.L8Proto != "udp" || l.TLS {
+		t.Errorf("listener %d = %+v, want an open plain UDP listener", plain, l)
+	}
+	if udpPortIsFree(plain) {
+		t.Errorf("port %d is not bound by the UDP listener that the file opens", plain)
+	}
+	// the listener of a secure port is added and is not opened, which the config did not ask for
+	s := mustListener(t, secure)
+	if !s.IsUDP || s.Open || s.L8Proto != "udps" || !s.TLS || !s.AutoCert {
+		t.Errorf("listener %d = %+v, want a udps listener with TLS that is not open", secure, s)
+	}
+	if !udpPortIsFree(secure) {
+		t.Errorf("port %d is bound by a listener that is not open", secure)
+	}
+
+	removeConfigs("/configs/udp.yaml")
+	if listeners.GetListenerForPort(plain) != nil || listeners.GetListenerForPort(secure) != nil {
+		t.Error("the UDP listeners of the file that was removed are still there")
+	}
+	if !udpPortIsFree(plain) {
+		t.Errorf("port %d is still bound after the file that opened it was removed", plain)
+	}
+}
+
+func TestLoadConfigChangingUDPToUDPSReloadsTheListener(t *testing.T) {
+	resetState(t)
+	// a server that serves the sockets, as the UDP server does, which a listener of protocol udps needs to be opened
+	listeners.ConfigureUDPServer(func(listeners.UDPServeConfig) (func(), error) { return func() {}, nil })
+	t.Cleanup(func() { listeners.ConfigureUDPServer(nil) })
+	port := newPort()
+	removeListenersAfter(t, port)
+	loadConfig(parse(t, "udp.yaml", udpListenerYAML([]int{port}, nil)))
+	first := mustListener(t, port)
+	logged := captureLog(t)
+	loadConfig(parse(t, "udp.yaml", udpListenerYAML(nil, []int{port})))
+	if !strings.Contains(logged.String(), "changed. Reloading") {
+		t.Errorf("a listener that went from udp to udps was not reloaded: %s", logged.String())
+	}
+	second := mustListener(t, port)
+	if second == first || second.L8Proto != "udps" {
+		t.Errorf("listener = %+v, want a new one of protocol udps", second)
+	}
+	if first.UDPConn != nil {
+		t.Errorf("the UDP socket of the listener that was replaced is still open")
+	}
+	if second.UDPConn == nil || !second.Open || udpPortIsFree(port) {
+		t.Errorf("listener %+v, want one that is open on the port", second)
+	}
+}

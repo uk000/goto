@@ -24,6 +24,7 @@ import (
 	registryclient "goto/pkg/registry/client"
 	"goto/pkg/server"
 	"goto/pkg/server/listeners"
+	"goto/pkg/server/udp"
 	"goto/pkg/types"
 	"goto/pkg/util"
 	"log"
@@ -210,7 +211,7 @@ var (
 		Port:                "Primary HTTP Server Listen Port",
 		GRPCPort:            "Default GRPC Server Listen Port",
 		JSONRPCPort:         "Default JSON-RPC Server Listen Port",
-		Ports:               "Comma-separated list of <port/protocol>. First port acts as primary HTTP port",
+		Ports:               "Comma-separated list of <port/protocol>. First port acts as primary HTTP port. Protocol udp opens a UDP echo server on the port (the echo has Goto headers before the payload), and udps one that is encrypted with DTLS and QUIC",
 		UDS:                 "Unix Domain Socket path for an additional HTTP listener (e.g. /tmp/goto.sock)",
 		ALPN:                "Supoported Protos for ALPN",
 		CommonName:          "CommonName for TLS Cert",
@@ -342,6 +343,7 @@ func runInits() {
 	initListeners()
 	mcpserver.InitDefaultServer()
 	server.InitTCPServer()
+	udp.InitUDPServer()
 }
 
 func processServerArgs() {
@@ -384,6 +386,8 @@ func initListeners() {
 	listeners.DefaultLabel = global.Self.Name
 	listeners.Init()
 	listeners.AddInitialListeners(ports)
+	// The JSON-RPC port is settled before anything is set up for it (the default MCP servers are, right after this).
+	listeners.BindDefaultJSONRPCListener()
 	log.Printf("Server [%s] will listen on port [%d]\n", global.Self.Name, global.Self.ServerPort)
 	if global.ServerConfig.UDSPath != "" {
 		log.Printf("Server will also listen on unix socket [%s]\n", global.ServerConfig.UDSPath)

@@ -212,7 +212,7 @@ proxy:
                 - mirror
 
 ```
-A trigger listing multiple endpoints fans out the proxied request to all listed endpoints concurrently. The response from all endpoints is collected and returned to the caller as a JSON envelope keyed by target and endpoint names (`{"target1":{"primary":[...],"mirror":[...]}}`), and the `Goto-Proxy-Upstream-Status` response header lists the status of each, e.g. `{"target1":{"mirror":200,"primary":200}}`. The status of the proxy response is the status of the response that was collected last.
+A trigger listing multiple endpoints fans out the proxied request to all listed endpoints concurrently. The response from all endpoints is collected and returned to the caller as a JSON envelope keyed by target and endpoint names (`{"target1":{"primary":[...],"mirror":[...]}}`), and the `Goto-Proxy-Upstream-Status` response header lists the status of each, e.g. `{"target1":{"mirror":200,"primary":200}}` (an endpoint that couldn't be reached is listed as `503`, and one that is called several times has the list of the statuses of its calls). The status of the proxy response is the highest status of 400 or more if any upstream failed (`503` for a call that failed without a response), and else the status of the response that was collected last, or `502` if no upstream was called.
 
 ---
 
@@ -756,7 +756,7 @@ proxy:
                 - backend
 
 ```
-Multiple targets can match the same incoming request. When both `loggingTarget` and `backendTarget` match a request to `/api/data`, the proxy invokes both targets concurrently. The response is a JSON envelope containing responses from all matched targets keyed by target name and endpoint name, and the status of the proxy response is that of the response collected last.
+Multiple targets can match the same incoming request. When both `loggingTarget` and `backendTarget` match a request to `/api/data`, the proxy invokes both targets concurrently. The response is a JSON envelope containing responses from all matched targets keyed by target name and endpoint name, and the status of the proxy response is the highest failure (400 or more) of the responses if there is any, and else that of the response collected last.
 
 ---
 

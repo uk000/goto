@@ -37,6 +37,7 @@ type InvocationResultResponse struct {
 	Status            string                `json:"status"`
 	StatusCode        int                   `json:"statusCode"`
 	Headers           http.Header           `json:"headers"`
+	Trailers          http.Header           `json:"trailers,omitempty"`
 	PayloadSize       int                   `json:"payloadSize"`
 	ClientStreamCount int                   `json:"clientStreamCount"`
 	ServerStreamCount int                   `json:"serverStreamCount"`
@@ -184,6 +185,7 @@ func (result *InvocationResult) processHTTPResponse(req *InvocationRequest, r *h
 		result.readHTTPResponsePayload()
 		if r != nil {
 			result.updateResult(req.url, req.uri, r.Status, r.StatusCode, r.Header)
+			result.updateTrailers(r.Trailer)
 		}
 	} else {
 		if r != nil {
@@ -250,6 +252,24 @@ func (result *InvocationResult) updateResult(url, uri, status string, statusCode
 	result.Response.StatusCode = statusCode
 	result.Request.URI = uri
 	result.Request.URL = url
+}
+
+// updateTrailers copies the trailers of the response (the ones that it sent after its body, where a trailer that has the
+// name of a header is the final value of that header) into the result, lowercased if the headers are. They are there once
+// the body was read to the end. One that the response declared and didn't send has no value, and is left out.
+func (result *InvocationResult) updateTrailers(trailers http.Header) {
+	for name, values := range trailers {
+		if len(values) == 0 {
+			continue
+		}
+		if result.Response.Trailers == nil {
+			result.Response.Trailers = http.Header{}
+		}
+		if result.tracker.Target.LowerHeaders {
+			name = strings.ToLower(name)
+		}
+		result.Response.Trailers[name] = append([]string(nil), values...)
+	}
 }
 
 // retryReason returns the last segment of the error message, or the HTTP status, as the reason a request needs a retry.

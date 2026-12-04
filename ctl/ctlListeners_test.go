@@ -111,3 +111,31 @@ func TestProcessListenersWithAnInvalidPortAddsNothing(t *testing.T) {
 		t.Errorf("a listener was added for an invalid port: %+v", l)
 	}
 }
+
+// The ports of these listeners are only keys of the listeners that the process has: the listeners are not opened.
+const udpListenersConfig = `
+listeners:
+  47314:
+    protocol: udp
+  47315:
+    protocol: udps
+    commonName: udp.goto.test
+    mTLS: true
+`
+
+func TestProcessListenersAddsUDPAndUDPSListeners(t *testing.T) {
+	removeListeners(t, 47314, 47315)
+	config := ParseConfig("listeners.yaml", []byte(udpListenersConfig))
+	if config == nil || len(config.Listeners) != 2 {
+		t.Fatalf("config = %+v", config)
+	}
+	within(t, "processListeners", func() { processListeners(config.Listeners) })
+	plain := listeners.GetListenerForPort(47314)
+	if plain == nil || !plain.IsUDP || plain.L8Proto != "udp" || plain.TLS || plain.Open {
+		t.Errorf("listener 47314 = %+v, want a UDP listener without TLS that is not open", plain)
+	}
+	secure := listeners.GetListenerForPort(47315)
+	if secure == nil || !secure.IsUDP || secure.L8Proto != "udps" || !secure.TLS || !secure.MTLS || secure.CommonName != "udp.goto.test" {
+		t.Errorf("listener 47315 = %+v, want a udps listener with TLS, mTLS and the configured common name", secure)
+	}
+}

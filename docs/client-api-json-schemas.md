@@ -238,6 +238,7 @@ The schema below describes fields per target.
 | status | string | response status text, e.g. `200 OK` |
 | statusCode | int | response status code  |
 | headers | map[string][]string | response headers received, with header names in lower case  |
+| trailers | map[string][]string | HTTP trailers that the response sent after its body (left out when there are none). A trailer that has the name of a header is the final value of that header  |
 | payloadSize | int | response payload size in bytes (if response had a payload). For gRPC targets this is currently the number of response messages, not bytes.  |
 | clientStreamCount | int | number of gRPC stream chunks sent by the client (gRPC targets only) |
 | serverStreamCount | int | number of gRPC stream chunks received from the server (gRPC targets only) |

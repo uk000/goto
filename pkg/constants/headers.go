@@ -17,38 +17,28 @@
 package constants
 
 const (
-	HeaderViaGoto      = "Via-Goto"
-	HeaderGotoHost     = "Goto-Host"
-	HeaderGotoListener = "Goto-Listener"
-
-	HeaderGotoTunnelHost      = "Goto-Tunnel-Host"
-	HeaderViaGotoTunnel       = "Via-Goto-Tunnel"
-	HeaderGotoTunnel          = "Goto-Tunnel"
-	HeaderGotoRequestedTunnel = "Goto-Requested-Tunnel"
-	HeaderGotoViaTunnelCount  = "Goto-Via-Tunnel-Count"
-	HeaderGotoTunnelStatus    = "Goto-Tunnel-Status"
-
-	HeaderGotoPort          = "Goto-Port"
-	HeaderGotoProtocol      = "Goto-Protocol"
-	HeaderGotoTLS           = "Goto-TLS"
-	HeaderGotoMTLS          = "Goto-mTLS"
-	HeaderGotoClientTLS     = "Goto-Client-TLS"
-	HeaderGotoClientMTLS    = "Goto-Client-mTLS"
-	HeaderGotoSNI           = "Goto-SNI"
-	HeaderGotoClientCert    = "Goto-Client-Cert"
-	HeaderGotoServerCert    = "Goto-Server-Cert"
-	HeaderGotoRemoteAddress = "Goto-Remote-Address"
-	HeaderFromGoto          = "From-Goto"
-	HeaderFromGotoHost      = "From-Goto-Host"
-	HeaderGotoRequestID     = "Goto-Request-Id"
-
+	HeaderViaGoto            = "Via-Goto"
+	HeaderGotoHost           = "Goto-Host"
+	HeaderGotoListener       = "Goto-Listener"
+	HeaderGotoPort           = "Goto-Port"
+	HeaderGotoProtocol       = "Goto-Protocol"
+	HeaderGotoTLS            = "Goto-TLS"
+	HeaderGotoMTLS           = "Goto-mTLS"
+	HeaderGotoClientTLS      = "Goto-Client-TLS"
+	HeaderGotoClientMTLS     = "Goto-Client-mTLS"
+	HeaderGotoSNI            = "Goto-SNI"
+	HeaderGotoClientCert     = "Goto-Client-Cert"
+	HeaderGotoServerCert     = "Goto-Server-Cert"
+	HeaderGotoRemoteAddress  = "Goto-Remote-Address"
+	HeaderFromGoto           = "From-Goto"
+	HeaderFromGotoHost       = "From-Goto-Host"
+	HeaderGotoRequestID      = "Goto-Request-Id"
 	HeaderGotoResponseStatus = "Goto-Response-Status"
 	HeaderGotoResponseDelay  = "Goto-Response-Delay"
 	HeaderGotoUpstreamStatus = "Goto-Upstream-Status"
-
-	HeaderGotoInAt  = "Goto-In-At"
-	HeaderGotoOutAt = "Goto-Out-At"
-	HeaderGotoTook  = "Goto-Took"
+	HeaderGotoInAt           = "Goto-In-At"
+	HeaderGotoOutAt          = "Goto-Out-At"
+	HeaderGotoTook           = "Goto-Took"
 
 	// The headers that a proxy adds to what it passes on are named for the proxy that adds them, which is what tells them
 	// from the headers of the target that the proxy passes on (a goto target has its own Goto-Host, Goto-Took and so on):
@@ -96,6 +86,13 @@ const (
 	HeaderGotoClientResponseHeadTook = "Goto-Client-Response-Head-Took"
 	HeaderGotoClientBodyTook         = "Goto-Client-Body-Took"
 	HeaderGotoClientTotalTook        = "Goto-Client-Total-Took"
+
+	HeaderGotoTunnelHost      = "Goto-Tunnel-Host"
+	HeaderViaGotoTunnel       = "Via-Goto-Tunnel"
+	HeaderGotoTunnel          = "Goto-Tunnel"
+	HeaderGotoRequestedTunnel = "Goto-Requested-Tunnel"
+	HeaderGotoViaTunnelCount  = "Goto-Via-Tunnel-Count"
+	HeaderGotoTunnelStatus    = "Goto-Tunnel-Status"
 
 	HeaderGotoURIStatus             = "Goto-URI-Status"
 	HeaderGotoURIStatusRemaining    = "Goto-URI-Status-Remaining"

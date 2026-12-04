@@ -160,12 +160,23 @@ func StartHttpServer(server *http.Server, jsonRPC bool) error {
 				httpStarted.Store(true)
 			}
 		})
-		if err := server.ListenAndServe(); err != nil {
+		if err := listenAndServe(server, jsonRPC); err != nil {
 			log.Println(err)
 		}
 		global.OnHTTPStop()
 	}(server)
 	return nil
+}
+
+// listenAndServe serves the server on its address. The JSON-RPC server is served on the socket that the default JSON-RPC
+// listener bound at startup, if it has one, as that is on the port that was free, which may not be the one in its address.
+func listenAndServe(server *http.Server, jsonRPC bool) error {
+	if jsonRPC {
+		if ln := listeners.TakeJSONRPCSocket(); ln != nil {
+			return server.Serve(ln)
+		}
+	}
+	return server.ListenAndServe()
 }
 
 // startUDSListener serves the HTTP server on a unix domain socket too, as the primary listener does.

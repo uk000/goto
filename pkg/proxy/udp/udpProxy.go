@@ -129,7 +129,25 @@ func proxyUDPUpstream(port int, upstream string, delayMin, delayMax time.Duratio
 		return fmt.Errorf("no open UDP listener on port [%d]", port)
 	}
 	name := fmt.Sprintf("%d-%s", port, upstream)
-	return getUDPProxyForPort(port).startUpstream(name, upstream, l.UDPConn, delayMin, delayMax)
+	conn := net.PacketConn(l.UDPConn)
+	if l.UDPServed() {
+		// The UDP server of the port reads the packets of the socket, and hands them to the proxy (see HandlePacket): two
+		// readers of one socket would each get some of the packets.
+		conn = nil
+	}
+	return getUDPProxyForPort(port).startUpstream(name, upstream, conn, delayMin, delayMax)
+}
+
+// HandlePacket has the proxy of the port deal with a packet that the UDP server read from a client, and tells whether it
+// did: it does when the port has an upstream that is running, and the packet is then sent to the upstream, and the answer
+// of the upstream is given to reply. Otherwise the packet is left to the server. The packet is copied, so the buffer that
+// it is in can be read into again.
+func HandlePacket(port int, client net.Addr, packet []byte, reply func([]byte) error) bool {
+	p := findUDPProxy(port)
+	if p == nil {
+		return false
+	}
+	return p.dispatch(client, packet, reply)
 }
 
 // SetUDPDelay sets the delay of the upstream, or of all the upstreams of the port if no upstream is given.
@@ -282,31 +300,48 @@ func (p *UDPProxy) serve(conn net.PacketConn) {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		up := p.nextUpstream()
-		if up == nil {
+		if !p.dispatch(client, buff[:n], replyVia(conn, client)) {
 			log.Printf("UDP Proxy[%d]: No upstream is running, dropped a packet from [%s]\n", p.Port, client)
-			continue
 		}
-		select {
-		case p.inFlight <- struct{}{}:
-		default:
-			log.Printf("UDP Proxy[%d]: Too many packets in flight, dropped a packet from [%s]\n", p.Port, client)
-			continue
-		}
-		// The packet is dealt with while the next one is read, so it can't stay in the read buffer
-		packet := append([]byte(nil), buff[:n]...)
-		tracker := p.tracker()
-		go func() {
-			defer func() { <-p.inFlight }()
-			tracker.TrackClient(client.String())
-			up.handlePacket(conn, client, packet, tracker)
-		}()
 	}
 }
 
-// handlePacket sends the packet to the upstream, and the answer of the upstream back to the client. Every packet goes
-// out of a socket of its own, so that what an upstream answers to a packet is never taken for the answer to another.
-func (up *UDPUpstream) handlePacket(listenerConn net.PacketConn, clientAddr net.Addr, packet []byte, tracker *UDPProxyTracker) {
+// replyVia makes the function that sends the answers to a client out of the socket that the client wrote to.
+func replyVia(conn net.PacketConn, client net.Addr) func([]byte) error {
+	return func(b []byte) error {
+		_, err := conn.WriteTo(b, client)
+		return err
+	}
+}
+
+// dispatch hands the packet to the next running upstream, and tells false if there is none to hand it to. A packet that
+// the proxy has too many of in flight is dropped, which still tells true: it was the proxy's to deal with.
+func (p *UDPProxy) dispatch(client net.Addr, packet []byte, reply func([]byte) error) bool {
+	up := p.nextUpstream()
+	if up == nil {
+		return false
+	}
+	select {
+	case p.inFlight <- struct{}{}:
+	default:
+		log.Printf("UDP Proxy[%d]: Too many packets in flight, dropped a packet from [%s]\n", p.Port, client)
+		return true
+	}
+	// The packet is dealt with while the next one is read, so it can't stay in the read buffer
+	packet = append([]byte(nil), packet...)
+	tracker := p.tracker()
+	go func() {
+		defer func() { <-p.inFlight }()
+		tracker.TrackClient(client.String())
+		up.handlePacket(client, packet, tracker, reply)
+	}()
+	return true
+}
+
+// handlePacket sends the packet to the upstream, and the answer of the upstream back to the client with reply. Every
+// packet goes out of a socket of its own, so that what an upstream answers to a packet is never taken for the answer to
+// another.
+func (up *UDPUpstream) handlePacket(clientAddr net.Addr, packet []byte, tracker *UDPProxyTracker, reply func([]byte) error) {
 	domain := extractDomain(packet)
 	address := up.Endpoint
 	tracker.IncrementPacketCounts(address, domain)
@@ -330,7 +365,7 @@ func (up *UDPUpstream) handlePacket(listenerConn net.PacketConn, clientAddr net.
 		return
 	}
 	delay += up.applyDelay()
-	if _, err = listenerConn.WriteTo((*bp)[:n], clientAddr); err != nil {
+	if err = reply((*bp)[:n]); err != nil {
 		log.Printf("Failed to send packet to downstream [%s] for domain [%s]: error [%s]\n", clientAddr, domain, err)
 		return
 	}

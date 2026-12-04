@@ -39,6 +39,14 @@ listeners:
     protocol: tcp
     open: true
     forward: 8080
+  5353:
+    label: listener-5353
+    protocol: udp
+    open: true
+  5354:
+    label: listener-5354
+    protocol: udps
+    open: true
 tls:
   spiffeSocket: "unix:///tmp/spire-agent/public/api.sock"
   caCerts:

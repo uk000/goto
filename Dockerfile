@@ -4,7 +4,7 @@ ARG BASE_IMAGE_PREFIX=
 # Set with --build-arg grpc=1 to include grpcurl, see the grpcurl stages below
 ARG grpc
 
-FROM ${BASE_IMAGE_PREFIX}golang:1.25-alpine AS builder-base
+FROM ${BASE_IMAGE_PREFIX}golang:1.26-alpine3.22 AS builder-base
 
 ARG TARGETOS
 ARG TARGETARCH

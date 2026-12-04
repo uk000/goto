@@ -28,7 +28,7 @@ It can act as:
   -- UDP Server that can proxy UDP requests/responses to upstream endpoints.
   --  The server can track and report summary data about the received traffic.
   See the [TOC](#toc) for a complete list of server features. 
-- A [client](pkg/client/README.md) that can generate HTTP/S, HTTP/2 and gRPC traffic to other services (a `tcp` client target is accepted by the API but cannot currently be invoked; use [TCP proxy/server](pkg/server/tcp/README.md) features for TCP testing) (including other `goto` instances), track summary results of the traffic, and report results via [APIs](pkg/client/README.md#client-apis) as well as publish results to a [Goto registry](pkg/registry/Overview.md). 
+- A [client](pkg/client/README.md) that can generate HTTP/S, HTTP/2 and gRPC traffic to other services, and send [UDP packets](pkg/client/README.md#udp-client) (plain, DTLS or QUIC) (a `tcp` client target is accepted by the API but cannot currently be invoked; use [TCP proxy/server](pkg/server/tcp/README.md) features for TCP testing) (including other `goto` instances), track summary results of the traffic, and report results via [APIs](pkg/client/README.md#client-apis) as well as publish results to a [Goto registry](pkg/registry/Overview.md). 
 - A [proxy](pkg/proxy/README.md) that can act as an HTTP/S, TCP, UDP, gRPC, or MCP proxy, allowing you to chain traffic through a `goto` instance to an upstream server, and inspect the requests/responses. The HTTP proxy allows for triggering upstream endpoints based on match criteria, and perform request and response transformations.
 - A [tunnel](pkg/tunnel/README.md) that allows tunneling of HTTP/S and TCP traffic across multiple hops. This allows testing traffic behavior as it goes through overlay boundaries and through various intermediary proxies/gateways.
 - A [job executor](pkg/job/README.md) that can run shell commands/scripts as well as make HTTP calls, collect and report results. It allows chaining of jobs together so that output of one job triggers another job with input. Additionally, jobs can be auto-executed via cron, and can act as a source of data for pipelines (more on this under `pipelines`)
@@ -76,8 +76,8 @@ Start `goto` as a server with multiple ports and protocols.
   ```
 At the minimum, `Goto` opens 3 ports:
 - An HTTP port: first port specified in the `ports` list
-- A JSON-RPC port (for A2A and MCP protocols): specified via `rpcPort` arg, defaults to 3000.
-- A gRPC port: specified via `grpcPort` arg, defaults to 1234.
+- A JSON-RPC port (for A2A and MCP protocols): specified via `rpcPort` arg, defaults to 3000. If that port is in use at startup, the next free port is used.
+- A gRPC port: specified via `grpcPort` arg, defaults to 1234. If that port is in use at startup, the next free port is used.
 
 To also serve HTTP on a Unix domain socket, add `--uds /tmp/goto.sock`. A listener added via API can use a socket instead of its TCP port by setting `"uds":"/tmp/goto-9091.sock"` in the listener payload (e.g. `{"port":9091, "protocol":"grpc", "uds":"/tmp/goto-9091.sock", "open":true}`). See [Unix Domain Sockets](docs/listeners-example.md#unix-domain-sockets-uds) for details.
 

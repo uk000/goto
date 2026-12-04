@@ -58,7 +58,7 @@ These are sent by the HTTP proxy, which also sends the common headers above (`Go
 - `Goto-Proxy-Out-At`: UTC timestamp when the `goto` proxy instance finished processing the request and sent a response
 - `Goto-Proxy-Head-Took`: Time taken by the `goto` proxy instance from receiving the request to sending the head of the response
 - `Goto-Proxy-Took`: Time taken by the `goto` proxy instance from the first byte of the request to the last byte of the response. It is sent as a response header, and is also declared in `Trailer` and repeated after the body when the response is chunked
-- `Goto-Proxy-Upstream-Status`: the statuses that the proxy's upstream services responded with, as JSON by target and endpoint (e.g. `{"t1":{"ep1":200}}`), which may be different than the status `goto` responded with to the downstream client. When an upstream is itself a `goto` proxy, the `Goto-Proxy-Upstream-Status` that it returned is included as an additional value
+- `Goto-Proxy-Upstream-Status`: the statuses that the proxy's upstream services responded with, as JSON by target and endpoint (e.g. `{"t1":{"ep1":200}}`), which may be different than the status `goto` responded with to the downstream client. A call that failed without a response is `503` (the proxy answers `503` for it too, or `502` when no upstream was called), and an endpoint that was called several times has the list of the statuses of its calls (e.g. `{"t1":{"ep1":[200,500]}}`). The statuses of this proxy are the first value. When an upstream is itself a `goto` proxy, the `Goto-Proxy-Upstream-Status` that it returned is included as an additional value after it. A proxy that streams sends this as a trailer instead of a header (its status line and head are sent before all the upstreams have answered), so it is read after the body
 - `Goto-Proxy-Delay`: any delay added to the request/response by `goto` as a proxy
 - `Goto-Client-Cert`: set by the proxy to the details of the certificates presented by the upstreams that it called over TLS (one JSON value per call), replacing the common header of that name
 
@@ -168,7 +168,7 @@ The responses to the readiness and liveness probe URIs carry the common headers 
 ## Listeners
 
 #### Features
-- The server starts with a bootstrap http listener. When startup arg `--ports` is used, the first port in the list is treated as the bootstrap port and is forced to be an HTTP port (`--port` sets it when `--ports` is not used; the default is 8080). Two more listeners are always added at startup: a JSON-RPC listener on `--rpcPort` (default 3000, serves MCP and A2A traffic) and a gRPC listener on `--grpcPort` (default 1234).
+- The server starts with a bootstrap http listener. When startup arg `--ports` is used, the first port in the list is treated as the bootstrap port and is forced to be an HTTP port (`--port` sets it when `--ports` is not used; the default is 8080). Two more listeners are always added at startup: a JSON-RPC listener on `--rpcPort` (default 3000, serves MCP and A2A traffic; if it is in use at startup, the listener takes the next free port, which then is the instance's JSON-RPC port) and a gRPC listener on `--grpcPort` (default 1234; if it is in use at startup, e.g. by another instance on the same host, the listener takes the next free port, which then is the instance's gRPC port).
 - The bootstrap port is not meant to be managed via listeners APIs. The APIs do not reject it, but the server itself holds the port, so a restart cannot bind it: an `add` (or `update`) on the bootstrap port waits for 25s (5 attempts, 5s apart) and then answers `200 Listener {port} already present, failed to restart.`. A startup config file (`--config`) cannot reconfigure the bootstrap, JSON-RPC and gRPC ports either; it logs an error and skips them.
 - The `listeners APIs` let you manage/open/close an arbitrary number of HTTP/HTTPS/TCP/TCP+TLS/gRPC/UDP listeners (except the default bootstrap listener that is set as HTTP and cannot be modified). 
 - All HTTP listener ports respond to the same set of API calls, so any of the admin APIs described in this document as well as any arbitrary URI call for runtime traffic can be done via any active HTTP listener. 
@@ -185,7 +185,7 @@ The responses to the readiness and liveness probe URIs carry the common headers 
 --ports 8080,8081/http,8443/https,8444/https/mtls,8445/https/mtlss,8000/tcp,8001/tcp/->8443,9000/tls,10000/grpc,3000/rpc
 ```
 
-> A `udp` entry (`5353/udp`) is accepted by the argument parser but no UDP listener is opened for it at startup, so add UDP listeners with the listener API (`{"port":5353,"protocol":"udp","open":true}`) or through a startup config file.
+> A `udp` entry (`5353/udp`) opens a UDP listener at startup that echoes back the packets it receives. UDP listeners can also be added with the listener API (`{"port":5353,"protocol":"udp","open":true}`) or through a startup config file. See [UDP Server](#udp-apis). A `udps` entry (`5354/udps`) opens one whose traffic is encrypted with DTLS or QUIC.
 
 - The first entry is the bootstrap HTTP port, and its protocol is always `http` (anything else given for it is ignored).
 - `{protocol}` is any value from the protocols table below. When it is left out the port is an `http` port.
@@ -211,7 +211,8 @@ The responses to the readiness and liveness probe URIs carry the common headers 
 | `jsonrpcs`, `rpcs` | JSON-RPC over HTTP/2 | yes | `jsonrpc` | Stored as protocol `https`. |
 | `tcp` | raw TCP, see the [TCP Server](tcp/README.md) | no | `tcp` | |
 | `tls` | raw TCP over TLS | yes | `tcp` | |
-| `udp` | UDP, see [UDP APIs](#udp-apis) | no | `udp` | |
+| `udp` | UDP: echoes the packets back, or proxies them if the port has a [UDP proxy](#udp-apis) | no | `udp` | |
+| `udps` | UDP with DTLS and QUIC, see [UDP APIs](#udp-apis) | yes | `udps` | A cert is auto-generated unless one is added. `mTLS` and `alpn` apply to it. Protocol `udp` with `tls: true` is the same listener (see the `tls` field). |
 
 > A `protocol` that is not in this table is not rejected: the listener is created as a `tcp` listener. A typo such as `htp` therefore gives a TCP listener.
 
@@ -307,8 +308,8 @@ The payload of `add`/`update` is a Listener. All fields except `port` are option
 | hostLabel    | string | The host label is auto-generated and assigned to the listeners to uniquely identify the host while still differentiating between multiple listeners active on the `goto` instance. Its format is `<pod>.<namespace>[<podIP>](<node>[<hostIP>]@<cluster>)`. Host Label is also sent back in the `Goto-Host` response header.  |
 | port     | int    | Port on which the new listener will listen on. Required, 1-65535 (otherwise `[Invalid port number: N]`). |
 | forward  | int    | For a `tcp` listener: the port of another listener of this `goto` instance to which every connection is relayed. 0 means no forwarding. The target is looked up again each time a listener is added or removed. |
-| protocol | string | See the [protocols table](#listener-protocols): `http`, `http1`, `https`, `https1`, `httpss`, `grpc`, `grpcs`, `grpcss`, `xds`, `jsonrpc`/`rpc`, `jsonrpcs`/`rpcs`, `tcp`, `tls`, or `udp`. Protocol `tls` implies TCP+TLS and `grpcs` implies gRPC+TLS as opposed to `tcp` and `grpc` being plain-text versions. Unknown values give a `tcp` listener. The output shows the stored (normalised) value. |
-| l8Proto | string | Read-only. The L8 protocol derived from `protocol`: `h2c`, `http`, `h2`, `https`, `grpc`, `xds`, `jsonrpc`, `tcp`, `udp`. |
+| protocol | string | See the [protocols table](#listener-protocols): `http`, `http1`, `https`, `https1`, `httpss`, `grpc`, `grpcs`, `grpcss`, `xds`, `jsonrpc`/`rpc`, `jsonrpcs`/`rpcs`, `tcp`, `tls`, `udp`, or `udps`. Protocol `tls` implies TCP+TLS and `grpcs` implies gRPC+TLS as opposed to `tcp` and `grpc` being plain-text versions. Unknown values give a `tcp` listener. The output shows the stored (normalised) value. |
+| l8Proto | string | Read-only. The L8 protocol derived from `protocol`: `h2c`, `http`, `h2`, `https`, `grpc`, `xds`, `jsonrpc`, `tcp`, `udp`, `udps`. |
 | uds | string | Optional Unix domain socket path. If set, the listener binds this socket instead of TCP `port` (which remains the listener's ID). Not supported for UDP. See [Unix Domain Sockets](../../docs/listeners-example.md#unix-domain-sockets-uds). |  
 | alpn | ALPN | Optional ALPN config of a TLS listener, see [ALPN config](#listener-alpn). |
 | open | bool | Controls whether the listener should be opened as soon as it's added. Also reflects the listener's current status when queried. It is `false` when left out. |
@@ -317,7 +318,7 @@ The payload of `add`/`update` is a Listener. All fields except `port` are option
 | commonName | string | If given, this common name is used to generate self-signed cert for this listener. |
 | spiffeID | string | SPIFFE ID to embed in the generated cert (or the one loaded from a SPIFFE workload API). |
 | altNames | []string | Subject alternate names for the generated cert. |
-| tls | bool | Reports whether the listener serves TLS. It is derived from `protocol` (`https`, `https1`, `httpss`, `grpcs`, `grpcss`, `jsonrpcs`, `tls`) and from the cert APIs: choose a TLS protocol to get TLS, rather than setting this field. |
+| tls | bool | Reports whether the listener serves TLS. It is derived from `protocol` (`https`, `https1`, `httpss`, `grpcs`, `grpcss`, `jsonrpcs`, `tls`, `udps`) and from the cert APIs: choose a TLS protocol to get TLS, rather than setting this field. **The exception is `udp`**: `protocol: udp` with `tls: true` makes a secure UDP listener, the same as `protocol: udps`, so that UDP listeners are configured with the `tls` field like the other ones (TLS is not what UDP has: the packets are encrypted with DTLS and QUIC). `protocol: udps` is secure whether `tls` is set or not. |
 | mTLS | bool | Controls whether the HTTPS or TLS listener should require clients to present a certificate. Whether the certificate is verified depends on `verifyClientCert`, see [Client certificates](#client-certificates-mutual-tls). CA certs can be added to a listener using API `/server/listeners/{port}/ca/add`. |
 | verifyClientCert | bool | Controls whether a client certificate is verified against the listener's CA certs. Set by protocols `httpss` and `grpcss`. **Known limitation:** for the other HTTP and gRPC protocols (`http`, `https`, `grpcs`, ...) the value in the payload is overwritten with `false` when the listener is added, so use `httpss`/`grpcss` (with `mTLS: true`) to get verified client certificates. The value is kept for `tcp` and `tls` listeners. |
 | tcp | TCPConfig | Supplemental TCP config for a TCP listener. See TCP Config JSON schema under `TCP Server` section. **Known limitation:** a `tcp` block inside the listener payload (also in a startup config file) is not applied to the listener, and the listener then resets its connections. Add the listener without the block and call `POST /server/tcp/{port}/configure` instead. |
@@ -456,7 +457,7 @@ Responses are plain text, one line.
 - A restart or open retries 5 times, 5 seconds apart, when the port is still in use, so an API call that cannot get the port blocks for up to 25 seconds before it answers.
 - `open: true` in an `add` payload opens the listener immediately. A listener that is added with `open` false (or left out) only gets a `listenerID` and `generation` once `open` (or `reopen`) is called.
 - Cert and key uploaded with `cert/add` and `key/add` are kept, but not served until the listener is reopened. `cert/auto`, `cert/autosni`, `cert/remove`, `ca/add` and `ca/clear` reopen the listener themselves.
-- UDP listeners cannot be closed or removed once opened (`close` answers `400 Port {port} not open`, and `remove` leaves the socket bound); this is a known issue.
+- UDP listeners are closed, opened, reopened and removed like the others: `close` frees the UDP port, `open` binds it again, and `remove` closes it and drops the listener.
 - A TLS listener also answers plain-text clients on the same port (checked with `curl http://` against an `https` listener).
 
 See [Listeners Example](../../docs/listeners-example.md)
@@ -567,7 +568,60 @@ line2
 # <a name="udp-apis"></a>
 ## UDP APIs
 
-A UDP listener (`"protocol":"udp"`, added through the listener API or a startup config file; `--ports 5353/udp` does not open one) can proxy datagrams to an upstream, optionally with a delay. The APIs below are served by any HTTP listener. See the [UDP proxy](../proxy/udp/README.md) for details of what the proxy does with the traffic.
+#### UDP server
+A UDP listener (`"protocol":"udp"`) is served by the UDP server, which echoes back every packet it receives, with the [`Goto-*` identity headers](#udp-response-headers) before the payload, which is sent as it was received. A UDP listener is opened by:
+- the startup argument `--ports`, with protocol `udp` (`--ports 8080,5353/udp`) or `udps` (`--ports 8080,5354/udps`);
+- the listener API: `POST /server/listeners/add` with `{"port":5353,"protocol":"udp","open":true}`. The listener is closed with `POST /server/listeners/5353/close`, opened again with `/open`, and dropped with `/remove`, as any other listener;
+- a startup config file, with the listener under the `listeners` key (see [sample-listeners-config.yaml](listeners/sample-listeners-config.yaml)).
+
+The traffic of a UDP port is handled by the UDP proxy if the port has an upstream that is running (see below), and by the UDP server otherwise: stopping the last upstream of a port makes it echo again. What the proxy answers is what its upstream answers, as it is: only the echo of the UDP server has the headers.
+
+<a name="udp-response-headers"></a>
+##### Identity headers of the echo
+UDP has no headers, so the echo has them in a head that is made as the head of an HTTP response is: a `Name: value` line for each header, each line ending in `\r\n`, and a blank line (`\r\n`) after the last one. The payload follows the blank line, byte for byte as the client sent it. A client that wants the payload reads up to the first `\r\n\r\n` of the response, which it finds at the start of it (a head always begins with `Via-Goto: `); the values of the headers are on a line each, so they have no `\r\n` in them.
+
+The headers are the identity ones that an HTTP response of `goto` has, in this order:
+
+| Header | Value |
+|---|---|
+| `Via-Goto` | label of the listener, and the protocol in brackets: `my-udp(UDP)`, `my-udp(DTLS)` or `my-udp(QUIC)` |
+| `Goto-Remote-Address` | address that the packet came from |
+| `Goto-Port` | port that the packet came in on |
+| `Goto-mTLS` | `true` if the listener asks for client certs, `false` otherwise |
+| `Goto-TLS` | `true` for DTLS and QUIC, `false` for plain UDP |
+| `Goto-SNI`, `Goto-Client-Cert`, `Goto-Server-Cert` | only for DTLS and QUIC: the server name that the client asked for, the summary of what the handshake found out about the client (its cert if it sent one, the SNI and the negotiated ALPN), and the summary of the cert of the listener. They are the same as the headers of an HTTPS response |
+| `Goto-Host` | label of the `goto` host |
+| `Goto-Protocol` | `UDP`, `DTLS` or `QUIC` |
+| `Goto-Response-Status` | always `200`: UDP has no status, and an echo that is sent is a success |
+| `Goto-In-At`, `Goto-Out-At`, `Goto-Took` | when the packet was received and when the echo was sent (UTC), and the time between them |
+
+The headers of the constants of `Goto-*` that an HTTP response of `goto` doesn't have (`Goto-Listener`, `Goto-Request-Id`, `Goto-Response-Delay`, `Goto-Upstream-Status`, `From-Goto*`, `Goto-Client-*`) are not in the echo either: they are about a request, a delay, an upstream or a client call, none of which a UDP echo has.
+
+A secure UDP listener is configured with the protocol `udps`, or with the protocol `udp` and `tls: true`, which gives the same listener (its `protocol` and `l8Proto` are reported as `udps`). In a startup config file:
+
+```yaml
+listeners:
+  3333:
+    protocol: udp        # plain: echoes the packets as they are
+    open: true
+  4444:
+    protocol: udp
+    tls: true            # secure, the same as protocol: udps
+    open: true
+  5354:
+    protocol: udps
+    open: true
+```
+
+A listener of protocol `udps` encrypts its traffic with DTLS (1.2) and QUIC, both served on the one port: `goto` looks at the first byte of each packet to tell them apart (a DTLS record starts with a byte from 20 to 63, a QUIC packet with a byte from 64 on, as in RFC 9443). A packet that is neither is dropped, so the port never echoes what is not encrypted.
+- The listener has a cert like any TLS listener (auto-generated for its `commonName` unless one is added with the listener cert APIs), and `mTLS`, `verifyClientCert` and `alpn` apply to it.
+- **DTLS**: every datagram that a client sends is handled as on a plain UDP port: it is echoed back with the headers before it, or proxied if the port has a UDP proxy upstream running.
+- **QUIC**: a stream is echoed back on the same stream until the client is done sending on it: the headers are sent once, at the start of the stream, and the data that the client sent follows them as it was sent. A datagram (RFC 9221) is handled as on a plain UDP port. QUIC needs ALPN, so the listener negotiates the protocols of its `alpn` config, or `echo` and `goto` when it has none. The streams of QUIC are not handed to the UDP proxy, only its datagrams are.
+- The headers add some 400 bytes to a plain echo, and some 600 to an encrypted one (it has the summaries of the certs too). A packet that has no room for them (a datagram that is as big as the connection takes, which for a QUIC datagram is about 1.2KB) is echoed without them, and the echo of one that is too big even without them is dropped.
+- A DTLS session or a QUIC connection that is quiet for 30s is ended, and closing the listener ends the ones it has.
+
+#### UDP proxy
+A UDP listener can proxy datagrams to an upstream, optionally with a delay. The APIs below are served by any HTTP listener. See the [UDP proxy](../proxy/udp/README.md) for details of what the proxy does with the traffic.
 
 |METHOD|URI|Description|
 |---|---|---|
@@ -596,7 +650,7 @@ curl -X POST localhost:8080/server/udp/5353/stop/10.0.0.8:53
 ```
 </details>
 
-> A UDP listener cannot be closed or removed through the listener APIs once it is open (see the limitation in the listener behaviour notes).
+> A UDP listener is closed, opened and removed with the listener APIs (`/server/listeners/{port}/close`, `/open`, `/remove`), which also stop the proxy from getting its traffic.
 
 ###### <small> [Back to TOC](#toc) </small>
 

@@ -54,6 +54,7 @@ const (
 	PROTOL_GRPC_STRICT  = "grpcss"
 	PROTO_UDP           = "UDP"
 	PROTOL_UDP          = "udp"
+	PROTOL_UDPS         = "udps"
 	PROTO_JSONRPC       = "JSONRPC"
 	PROTOL_JSONRPC      = "jsonrpc"
 	PROTO_RPC           = "RPC"
@@ -107,6 +108,14 @@ type Listener struct {
 	UDPConn          *net.UDPConn                     `json:"-"`
 	Restarted        bool                             `json:"-"`
 	peerCertInfos    map[string]*gototls.PeerCertInfo `json:"-"`
+	// udpStop stops the server that serves the UDP socket of the listener, and waits for it (guarded by lock). It is set
+	// while a server serves the socket, which makes the server the one that reads the packets of the socket.
+	udpStop func() `json:"-"`
+	// notServable is set when the listener got its port and then could not be served, which opening it again does not
+	// change, unlike a port that is still in use (guarded by lock).
+	notServable bool `json:"-"`
+	// portBound is set when InitListenerOnFreePort bound the listener, which settles its port (guarded by lock).
+	portBound bool `json:"-"`
 	// nextProtos are the ALPN protocols that the connections of the listener are served with the handlers of the listener
 	// for (an mTLS listener has them), which the HTTP server of the listener is made with (guarded by lock).
 	nextProtos []string     `json:"-"`
@@ -149,10 +158,12 @@ var (
 	listenerServers     = map[*http.Server]string{}
 	listenerServersLock sync.Mutex
 	serveTCP            func(string, int, net.Listener) error
-	serveXDS            func(*grpc.Server)
-	DefaultLabel        string
-	listenersLock       sync.RWMutex
-	generationsLock     sync.Mutex
+	// serveUDP serves the UDP sockets of the UDP listeners, and is set by the UDP server (guarded by serversLock).
+	serveUDP        func(UDPServeConfig) (stop func(), err error)
+	serveXDS        func(*grpc.Server)
+	DefaultLabel    string
+	listenersLock   sync.RWMutex
+	generationsLock sync.Mutex
 	// reopenRetryDelay is how long ReopenListener waits before it tries again to open a port that is still in use, and
 	// initialListenersDelay is how long the initial HTTP/JSONRPC listeners wait for the servers to be ready to serve.
 	reopenRetryDelay      = 5 * time.Second
@@ -271,6 +282,49 @@ func ConfigureTCPServer(serve func(string, int, net.Listener) error) {
 	startInitialTCPListeners()
 }
 
+// UDPServeConfig is what the UDP server is given to serve the UDP socket of a listener. The server reads the packets of
+// Conn until it is stopped. Secure is set for the listeners of protocol "udps", whose traffic is encrypted (QUIC or DTLS),
+// and TLSConfig has the certs and the client auth of such a listener. MTLS and ServerCert are what the identity headers
+// of an encrypted listener tell about it: they are as they were when the listener was opened, as the server can't ask the
+// listener for them (the listener is locked while it waits for the server to stop).
+type UDPServeConfig struct {
+	Port       int
+	ListenerID string
+	Label      string
+	Conn       *net.UDPConn
+	Secure     bool
+	MTLS       bool
+	ServerCert string
+	TLSConfig  *tls.Config
+	ALPN       []string
+}
+
+// ConfigureUDPServer sets the function that serves the UDP sockets of UDP listeners, and opens the initial UDP listeners.
+// The function gives back what stops the serving of a socket, which waits for the server to be done with the socket.
+// Setting no function takes the server away, and opens nothing.
+func ConfigureUDPServer(serve func(UDPServeConfig) (stop func(), err error)) {
+	serversLock.Lock()
+	serveUDP = serve
+	serversLock.Unlock()
+	if serve != nil {
+		startInitialUDPListeners()
+	}
+}
+
+// startInitialUDPListeners opens the initial UDP listeners, which the startup ports define with the protocol udp or udps.
+func startInitialUDPListeners() {
+	listenersLock.RLock()
+	initial := slices.Clone(initialListeners)
+	listenersLock.RUnlock()
+	for _, l := range initial {
+		if l.IsUDP {
+			if err, _ := AddOrUpdateListener(l); err != nil {
+				log.Printf("[ERROR]: Failed to open the initial UDP listener on port [%d]: %s", l.Port, err.Error())
+			}
+		}
+	}
+}
+
 // ConfigureXDSServer sets the function that serves XDS on a gRPC server.
 func ConfigureXDSServer(serve func(*grpc.Server)) {
 	serveXDS = serve
@@ -299,6 +353,164 @@ func InitDefaultGRPCListener() {
 	DefaultGRPCListener.HostLabel = global.Self.HostLabel
 	DefaultGRPCListener.Port = global.Self.GRPCPort
 	AddOrUpdateListener(DefaultGRPCListener)
+}
+
+// maxPort is the highest port number there is.
+const maxPort = 65535
+
+// BindDefaultGRPCListener binds the default gRPC listener on its port. If that port is in use when the instance starts,
+// the listener takes the next port that is free (1235 after 1234, and so on), which becomes the gRPC port of the instance,
+// so that instances that run on a host with the default ports don't each have to be given one. It tells whether the
+// listener is bound.
+func BindDefaultGRPCListener() bool {
+	l := DefaultGRPCListener
+	if !l.InitListenerOnFreePort() {
+		return false
+	}
+	global.Self.GRPCPort = l.Port
+	return true
+}
+
+// BindDefaultJSONRPCListener binds the default JSON-RPC listener on its port, the way BindDefaultGRPCListener does for the
+// gRPC one: if that port is in use when the instance starts, the listener takes the next port that is free, which becomes
+// the JSON-RPC port of the instance. It must be called before anything is set up for the JSON-RPC port (the default MCP
+// servers are), and the socket that it binds is the one that the JSON-RPC server is to serve (see TakeJSONRPCSocket),
+// which also keeps another instance that starts at the same time from taking the port. It tells whether the listener is
+// bound. A port that is the one of the HTTP or the gRPC server is not taken even if it is free, as they are bound after
+// this, and would be the ones to be left without their port.
+func BindDefaultJSONRPCListener() bool {
+	l := defaultJSONRPCListener()
+	if l == nil {
+		return false
+	}
+	port := l.Port
+	if !l.bindFreePort(port == global.Self.ServerPort || port == global.Self.GRPCPort || port == DefaultListener.Port) {
+		return false
+	}
+	global.Self.JSONRPCPort = l.Port
+	return true
+}
+
+// TakeJSONRPCSocket hands the socket that BindDefaultJSONRPCListener bound to the caller, which is to serve it, and from
+// then on it is the caller's: the listener stays as it is, but closing it doesn't close the socket of the server. It gives
+// nil when there is none (it was not bound, or it was taken already), and then the server opens the port itself.
+func TakeJSONRPCSocket() net.Listener {
+	l := defaultJSONRPCListener()
+	if l == nil {
+		return nil
+	}
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	ln := l.Listener
+	l.Listener = nil
+	return ln
+}
+
+// defaultJSONRPCListener gives the default JSON-RPC listener, which is the JSON-RPC listener of the JSON-RPC port of the
+// instance. It is looked up in the listeners and not by the port, as the listener of a port that is also the HTTP port is
+// the default HTTP listener.
+func defaultJSONRPCListener() *Listener {
+	listenersLock.RLock()
+	defer listenersLock.RUnlock()
+	if l := listeners[global.Self.JSONRPCPort]; l != nil && l.IsJSONRPC {
+		return l
+	}
+	return nil
+}
+
+// InitListenerOnFreePort binds the port of the listener like InitListener does, and if that is not possible it binds the
+// next port that is free instead (and the listener is on that port from then on). The port is searched for once, by the
+// first bind: a bind after that (a server that starts again) is of the port that the listener has, which is not given up
+// for another one when something else has it for a moment.
+func (l *Listener) InitListenerOnFreePort() bool {
+	return l.bindFreePort(false)
+}
+
+// bindFreePort is InitListenerOnFreePort, which can also be told that the port of the listener is not to be bound even if
+// it is free (it is the port of something else), and the next one is to be looked for right away.
+func (l *Listener) bindFreePort(ownPortNotFree bool) bool {
+	bound := false
+	if !ownPortNotFree {
+		bound = l.InitListener()
+	}
+	l.lock.Lock()
+	settled := l.portBound
+	if bound {
+		l.portBound = true
+	}
+	l.lock.Unlock()
+	if bound || settled {
+		return bound
+	}
+	if !l.bindOnNextFreePort() {
+		return false
+	}
+	l.lock.Lock()
+	l.portBound = true
+	l.lock.Unlock()
+	return true
+}
+
+// bindOnNextFreePort binds the listener on the first port above its own that is free, and keeps the listener on the port
+// that it has bound. It is left on the port that it had when there is none.
+func (l *Listener) bindOnNextFreePort() bool {
+	from := l.Port
+	kind := l.L8Proto
+	if kind == "" {
+		kind = l.Protocol
+	}
+	for port := from + 1; port <= maxPort; port++ {
+		if isPortConfigured(port) {
+			continue
+		}
+		l.moveToPort(port)
+		if l.InitListener() {
+			log.Printf("Port [%d] is not available, so the [%s] listener is on port [%d]", from, kind, port)
+			return true
+		}
+	}
+	l.moveToPort(from)
+	log.Printf("No port above [%d] is free for the [%s] listener", from, kind)
+	return false
+}
+
+// isPortConfigured tells whether the port is one that the instance has a listener for, or defines one for at startup, or
+// serves with: they are taken by what opens them, even if they are not open yet.
+func isPortConfigured(port int) bool {
+	if port == global.Self.ServerPort || port == global.Self.JSONRPCPort || port == global.Self.GRPCPort || port == DefaultListener.Port {
+		return true
+	}
+	listenersLock.RLock()
+	defer listenersLock.RUnlock()
+	if _, found := listeners[port]; found {
+		return true
+	}
+	_, found := initialDefs[port]
+	return found
+}
+
+// moveToPort gives the listener the port, and registers it under that port instead of the one that it had. A label that
+// was made from the old port is made again.
+func (l *Listener) moveToPort(port int) {
+	l.lock.Lock()
+	from := l.Port
+	l.Port = port
+	if l.Label == util.BuildListenerLabel(from) {
+		l.Label = util.BuildListenerLabel(port)
+	}
+	l.lock.Unlock()
+	listenersLock.Lock()
+	defer listenersLock.Unlock()
+	if listeners[from] == l {
+		delete(listeners, from)
+	}
+	listeners[port] = l
+	if l.IsGRPC {
+		if grpcListeners[from] == l {
+			delete(grpcListeners, from)
+		}
+		grpcListeners[port] = l
+	}
 }
 
 // AddInitialGRPCListeners adds or updates the initial listeners that are gRPC, panicking on failure.
@@ -368,7 +580,8 @@ func (l *Listener) assignProtocol() {
 	isXDS := strings.EqualFold(l.Protocol, PROTOL_XDS)
 	isJSONRPC := strings.EqualFold(l.Protocol, PROTOL_JSONRPC) || strings.EqualFold(l.Protocol, PROTOL_RPC)
 	isJSONRPCS := strings.EqualFold(l.Protocol, "jsonrpcs") || strings.EqualFold(l.Protocol, "rpcs")
-	isUDP := strings.EqualFold(l.Protocol, PROTOL_UDP)
+	isUDPS := strings.EqualFold(l.Protocol, PROTOL_UDPS)
+	isUDP := isUDPS || strings.EqualFold(l.Protocol, PROTOL_UDP)
 	isTCPS := strings.EqualFold(l.Protocol, PROTOL_TLS)
 
 	if isHTTP1 || isHTTPS1 {
@@ -417,8 +630,16 @@ func (l *Listener) assignProtocol() {
 		l.IsHTTP2 = true
 		l.IsJSONRPC = true
 	} else if isUDP {
-		l.L8Proto = PROTOL_UDP
 		l.IsUDP = true
+		if isUDPS {
+			// the packets are encrypted: with DTLS or with QUIC, which the server tells apart by the packets
+			l.L8Proto = PROTOL_UDPS
+			l.Protocol = PROTOL_UDPS
+			l.TLS = true
+		} else {
+			l.L8Proto = PROTOL_UDP
+			l.Protocol = PROTOL_UDP
+		}
 	} else {
 		l.L8Proto = PROTOL_TCP
 		l.Protocol = PROTOL_TCP
@@ -907,10 +1128,9 @@ func (l *Listener) prepareMTLS(tlsConfig *tls.Config) {
 	l.nextProtos = slices.Compact(slices.Sorted(slices.Values(protos)))
 }
 
-// prepareTLS builds the TLS config of the listener from its certs, auto SNI, ALPN and client auth settings, returning nil if its cert and key are invalid.
-func (l *Listener) prepareTLS() *tls.Config {
-	tlsConfig := &tls.Config{}
-	l.nextProtos = nil
+// applyCerts gives the TLS config the certs of the listener (or the generation of them for any SNI), and tells false if
+// its cert and key are invalid.
+func (l *Listener) applyCerts(tlsConfig *tls.Config) bool {
 	if l.AutoSNI {
 		tlsConfig.GetCertificate = l.GetCertificate
 	} else if l.Certificates != nil {
@@ -922,8 +1142,46 @@ func (l *Listener) prepareTLS() *tls.Config {
 			tlsConfig.Certificates = []tls.Certificate{x509Cert}
 		} else {
 			log.Printf("Failed to parse certificate with error: %s\n", err.Error())
-			return nil
+			return false
 		}
+	}
+	return true
+}
+
+// prepareUDPTLS builds the TLS config of a udps listener, for the server that encrypts its packets with DTLS or QUIC. The
+// config has the certs, the client auth and the ALPN protocols of the listener, and none of what is for the TCP
+// connections (the handshake hooks that record the peers, and the protocols of HTTP). It returns nil if the cert and key
+// of the listener are invalid.
+func (l *Listener) prepareUDPTLS() *tls.Config {
+	tlsConfig := &tls.Config{}
+	if !l.applyCerts(tlsConfig) {
+		return nil
+	}
+	if l.ALPN != nil && len(l.ALPN.Protos) > 0 {
+		tlsConfig.NextProtos = slices.Clone(l.ALPN.Protos)
+	}
+	if l.MTLS {
+		if l.VerifyClientCert {
+			tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+		} else {
+			tlsConfig.ClientAuth = tls.RequireAnyClientCert
+		}
+		tlsConfig.ClientCAs = l.CACerts
+	} else if l.VerifyClientCert {
+		tlsConfig.ClientAuth = tls.VerifyClientCertIfGiven
+		tlsConfig.ClientCAs = l.CACerts
+	} else {
+		tlsConfig.ClientAuth = tls.NoClientCert
+	}
+	return tlsConfig
+}
+
+// prepareTLS builds the TLS config of the listener from its certs, auto SNI, ALPN and client auth settings, returning nil if its cert and key are invalid.
+func (l *Listener) prepareTLS() *tls.Config {
+	tlsConfig := &tls.Config{}
+	l.nextProtos = nil
+	if !l.applyCerts(tlsConfig) {
+		return nil
 	}
 	tlsConfig.GetConfigForClient = gototls.HandleClientHello(strconv.Itoa(l.Port), "Server-"+l.Label, tlsConfig, l.StoreALPN,
 		l.StorePeerCertInfo, l.StoreSNI, l.UpdatePeerStatus)
@@ -949,6 +1207,7 @@ func (l *Listener) InitListener() (opened bool) {
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	defer func() { l.Open = opened }()
+	l.notServable = false
 	if l.AutoCert && l.SpiffeID == "" {
 		if l.CommonName == "" {
 			l.CommonName = global.ServerConfig.CommonName
@@ -984,6 +1243,15 @@ func (l *Listener) InitListener() (opened bool) {
 	if l.IsUDP {
 		if udpAddr, err := net.ResolveUDPAddr("udp4", address); err == nil {
 			if udpConn, err := net.ListenUDP("udp", udpAddr); err == nil {
+				if l.TLS {
+					if tlsConfig := l.prepareUDPTLS(); tlsConfig == nil {
+						// The port was taken, and must not stay taken by a listener that is not used.
+						udpConn.Close()
+						return false
+					} else {
+						l.TLSConfig = tlsConfig
+					}
+				}
 				l.UDPConn = udpConn
 				l.Open = true
 				return true
@@ -1040,6 +1308,13 @@ func (l *Listener) openListener(serve bool) bool {
 				l.serveGRPC()
 			} else if l.IsTCP {
 				l.serveTCP()
+			} else if l.IsUDP && !l.serveUDP() {
+				// A port that is open but not served is not what was asked for, and a udps port that is served
+				// without encryption is not what it says it is.
+				l.closeUDPConn()
+				l.notServable = true
+				l.Open = false
+				return false
 			}
 		}
 		l.Open = true
@@ -1054,6 +1329,13 @@ func (l *Listener) isOpen() bool {
 	l.lock.RLock()
 	defer l.lock.RUnlock()
 	return l.Open
+}
+
+// isNotServable tells if the last attempt to open the listener got its port, and then failed to serve it.
+func (l *Listener) isNotServable() bool {
+	l.lock.RLock()
+	defer l.lock.RUnlock()
+	return l.notServable
 }
 
 // Close closes the TCP or UDP socket of the listener, closing the connections of its port, and marks it not open.
@@ -1073,11 +1355,74 @@ func (l *Listener) Close() {
 		global.Funcs.CloseConnectionsForPort(l.Port)
 		l.Listener = nil
 	}
+	l.closeUDPConn()
+	l.Open = false
+}
+
+// serveUDP has the UDP server serve the socket of the listener, and tells false if the socket can't be served. Without a
+// UDP server a plain UDP socket is left to whatever reads it (the UDP proxy), and an encrypted one can't be served.
+// It is called with the lock of the listener held, which the server must not take.
+func (l *Listener) serveUDP() bool {
+	serversLock.RLock()
+	serve := serveUDP
+	serversLock.RUnlock()
+	secure := l.L8Proto == PROTOL_UDPS
+	if serve == nil {
+		if secure {
+			log.Printf("[ERROR]: No UDP server to serve the udps listener on port [%d]\n", l.Port)
+			return false
+		}
+		return true
+	}
+	cfg := UDPServeConfig{
+		Port:       l.Port,
+		ListenerID: l.ListenerID,
+		Label:      l.Label,
+		Conn:       l.UDPConn,
+		Secure:     secure,
+		MTLS:       l.MTLS,
+		TLSConfig:  l.TLSConfig,
+		ALPN:       l.alpnProtos(),
+	}
+	if secure && l.ServerCert != nil {
+		cfg.ServerCert = l.ServerCert.Summary()
+	}
+	stop, err := serve(cfg)
+	if err != nil {
+		log.Printf("[ERROR]: Failed to serve the %s listener on port [%d]: %s\n", l.L8Proto, l.Port, err.Error())
+		return false
+	}
+	l.udpStop = stop
+	return true
+}
+
+// alpnProtos gives the ALPN protocols that the listener is configured with.
+func (l *Listener) alpnProtos() []string {
+	if l.ALPN == nil {
+		return nil
+	}
+	return slices.Clone(l.ALPN.Protos)
+}
+
+// closeUDPConn stops the UDP server of the listener, which is done with the socket before it is closed, and closes the
+// socket. The lock of the listener is held by the caller.
+func (l *Listener) closeUDPConn() {
+	if l.udpStop != nil {
+		l.udpStop()
+		l.udpStop = nil
+	}
 	if l.UDPConn != nil {
 		l.UDPConn.Close()
 		l.UDPConn = nil
 	}
-	l.Open = false
+}
+
+// UDPServed tells whether the UDP server serves the socket of the listener, which means that it is the one that reads
+// the packets of the socket, and hands them to the UDP proxy of the port if there is one.
+func (l *Listener) UDPServed() bool {
+	l.lock.RLock()
+	defer l.lock.RUnlock()
+	return l.udpStop != nil
 }
 
 // ReopenListener closes the old listener of the port and opens this one, retrying up to 5 times while the port is still in use.
@@ -1096,6 +1441,9 @@ func (l *Listener) ReopenListener() bool {
 		if l.openListener(true) {
 			log.Printf("Reopened listener %s on port %d.", l.ListenerID, l.Port)
 			return true
+		} else if l.isNotServable() {
+			log.Printf("Couldn't reopen listener on port %d: it can't be served, which retrying does not change.", l.Port)
+			return false
 		} else {
 			log.Printf("Couldn't reopen listener %s on port %d since previous listener is still running. Retrying...", l.ListenerID, l.Port)
 			time.Sleep(reopenRetryDelay)

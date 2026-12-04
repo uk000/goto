@@ -154,8 +154,9 @@ func (p *Proxy) invokeTargets(targetsMatches map[string]*MatchedTarget, rc *Requ
 	quit := make(chan struct{})
 	wg := &sync.WaitGroup{}
 	responses := UpstreamResults{}
-	responseStatuses := map[string]map[string]int{}
+	responseStatuses := UpstreamStatuses{}
 	var proxyResponseStatus int
+	rc.proxyResponses = proxyResponses
 	collectorDone := make(chan struct{})
 	go func() {
 		defer close(collectorDone)
@@ -185,22 +186,56 @@ func (p *Proxy) invokeTargets(targetsMatches map[string]*MatchedTarget, rc *Requ
 	close(rc.c)
 	// What was streamed must reach the response before the rest of it is written.
 	<-streamDone
+	if len(responses) == 0 {
+		// No upstream was called, so there is no response to take the status from. An upstream that was called and
+		// failed is a response of its own, with the status that asyncCollectResponses gives it.
+		proxyResponseStatus = http.StatusBadGateway
+	}
 	p.processResponses(rc, responses, responseStatuses)
 	rc.rs.StatusCode = proxyResponseStatus
-	rc.w.WriteHeader(proxyResponseStatus)
+	// The status line went out with the first bytes of a stream, and can't be changed by what the upstreams answered
+	// after it, which the trailer of their statuses tells.
+	if !rc.hasStreamed() {
+		rc.w.WriteHeader(proxyResponseStatus)
+		if rc.rs.ProxyStreaming {
+			// A response that may stream is not held back until the end of the request, so what is written next sends the
+			// head, with the 200 of a write when there is no status line sent before it.
+			if f, ok := rc.w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+	}
 	p.processPayload(rc, responses)
 }
 
+// finalHeaders gives the headers of an upstream response with its trailers, which are the final values of the headers
+// that they have the name of (a stream that is over has more to tell than what its head did).
+func finalHeaders(resp *invocation.InvocationResultResponse) http.Header {
+	if len(resp.Trailers) == 0 {
+		return resp.Headers
+	}
+	headers := make(http.Header, len(resp.Headers)+len(resp.Trailers))
+	maps.Copy(headers, resp.Headers)
+	maps.Copy(headers, resp.Trailers)
+	return headers
+}
+
 // processResponses adds the upstream Via-Goto, proxy status and upstream status headers of the collected responses to the downstream response.
-func (p *Proxy) processResponses(rc *RequestContext, responses UpstreamResults, responseStatuses map[string]map[string]int) {
+func (p *Proxy) processResponses(rc *RequestContext, responses UpstreamResults, responseStatuses UpstreamStatuses) {
 	upstreamStatuses := []string{}
 	upstreamViaGoto := []string{}
 	upstreamProxyStatuses := []map[string]map[string][]string{}
 	peerCertInfos := []string{}
-	for target, targetResponses := range responses {
-		for ep, epResponses := range targetResponses {
-			for _, resp := range epResponses {
-				rc.processResponseHeaders(target, ep, resp.Headers, resp.PeerCertInfo, &peerCertInfos, &upstreamStatuses, &upstreamViaGoto, &upstreamProxyStatuses)
+	// The responses are taken in the order of their names, so that the values of the headers are in the same order in every response.
+	targets := util.GetMapKeys(responses)
+	sort.Strings(targets)
+	for _, target := range targets {
+		targetResponses := responses[target]
+		eps := util.GetMapKeys(targetResponses)
+		sort.Strings(eps)
+		for _, ep := range eps {
+			for _, resp := range targetResponses[ep] {
+				rc.processResponseHeaders(target, ep, finalHeaders(resp), resp.PeerCertInfo, &peerCertInfos, &upstreamStatuses, &upstreamViaGoto, &upstreamProxyStatuses)
 			}
 		}
 	}
@@ -221,14 +256,16 @@ func (p *Proxy) processResponses(rc *RequestContext, responses UpstreamResults, 
 	}
 }
 
-// sendProxyStatuses sets the proxy upstream status, Via-Goto and client cert headers on the downstream response.
-func (rc *RequestContext) sendProxyStatuses(upstreamViaGoto []string, upstreamProxyStatuses []map[string]map[string][]string, responseStatuses map[string]map[string]int, peerCertInfos []string) {
+// sendProxyStatuses sets the proxy upstream status, Via-Goto and client cert headers on the downstream response. The
+// statuses of the upstreams of this proxy are the first value of the status header, which is the one that a caller that
+// reads a single value gets, and the statuses that upstream proxies reported follow.
+func (rc *RequestContext) sendProxyStatuses(upstreamViaGoto []string, upstreamProxyStatuses []map[string]map[string][]string, responseStatuses UpstreamStatuses, peerCertInfos []string) {
 	upstreamProxyStatusHeaders := []string{}
-	for _, v := range upstreamProxyStatuses {
-		upstreamProxyStatusHeaders = append(upstreamProxyStatusHeaders, util.ToJSONText(v))
-	}
 	if len(responseStatuses) > 0 {
 		upstreamProxyStatusHeaders = append(upstreamProxyStatusHeaders, util.ToJSONText(responseStatuses))
+	}
+	for _, v := range upstreamProxyStatuses {
+		upstreamProxyStatusHeaders = append(upstreamProxyStatusHeaders, util.ToJSONText(v))
 	}
 	rc.w.Header()[constants.HeaderGotoProxyUpstreamStatus] = upstreamProxyStatusHeaders
 	rc.w.Header()[constants.HeaderViaGoto] = append(rc.w.Header()[constants.HeaderViaGoto], upstreamViaGoto...)
@@ -361,10 +398,14 @@ func (ep *EndpointInvocation) onHeaders(rc *RequestContext) func(http.Header, in
 		// The endpoints of a request are called concurrently, and all of them report to the same response headers.
 		rc.headersLock.Lock()
 		defer rc.headersLock.Unlock()
+		if ep.ep.Stream && rc.streamStatus == 0 {
+			// The head goes out with the first bytes of the stream, with the status of the upstream that streams them.
+			rc.streamStatus, _ = mapProxyResponse(rc.proxyResponses, status)
+		}
 		upstreamViaGoto := []string{}
 		upstreamStatuses := []string{}
 		upstreamProxyStatuses := []map[string]map[string][]string{}
-		responseStatuses := map[string]map[string]int{ep.target.Name: {ep.ep.name: status}}
+		responseStatuses := UpstreamStatuses{ep.target.Name: {ep.ep.name: {status}}}
 		peerCertInfos := []string{}
 		rc.processResponseHeaders(ep.target.Name, ep.ep.name, headers, peerCertInfo, &peerCertInfos, &upstreamStatuses, &upstreamViaGoto, &upstreamProxyStatuses)
 		rc.sendProxyStatuses(upstreamViaGoto, upstreamProxyStatuses, responseStatuses, peerCertInfos)
@@ -381,9 +422,38 @@ func (p *Proxy) asyncStreamResponse(rc *RequestContext, done chan struct{}) {
 			continue
 		}
 		if rc.fw != nil {
+			rc.startStream()
 			rc.fw.Write(data)
 		}
 	}
+}
+
+// startStream sends the head of the response when the first bytes of a stream are about to be written, which is when
+// the status line is decided: it is the status of the upstream that streams, and not the 200 that writing the bytes
+// would send. The statuses of all the upstreams are not known yet, so the header that tells them is replaced by a
+// trailer of the same name, which has them all when it is sent at the end of the response.
+func (rc *RequestContext) startStream() {
+	rc.streamOnce.Do(func() {
+		rc.headersLock.Lock()
+		defer rc.headersLock.Unlock()
+		rc.streamed = true
+		header := rc.w.Header()
+		delete(header, constants.HeaderGotoProxyUpstreamStatus)
+		header.Add("Trailer", constants.HeaderGotoProxyUpstreamStatus)
+		if rc.streamStatus > 0 {
+			rc.w.WriteHeader(rc.streamStatus)
+		}
+		if f, ok := rc.w.(http.Flusher); ok {
+			f.Flush()
+		}
+	})
+}
+
+// hasStreamed tells whether the head of the response was sent because a stream started.
+func (rc *RequestContext) hasStreamed() bool {
+	rc.headersLock.Lock()
+	defer rc.headersLock.Unlock()
+	return rc.streamed
 }
 
 // chanWriter sends what it is given to a channel. Unlike intercept.ChanWriter it sends a copy, as the callers reuse the
@@ -398,11 +468,36 @@ func (w *chanWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// mapProxyResponse tells the status that the proxy answers with for the status code of an upstream response, if a proxy
+// response has a range that the code is in.
+func mapProxyResponse(proxyResponses []*ProxyResponse, statusCode int) (int, bool) {
+	for _, pr := range proxyResponses {
+		if len(pr.UpResponseRange) == 0 {
+			continue
+		}
+		responseFrom := pr.UpResponseRange[0]
+		responseTo := responseFrom
+		if len(pr.UpResponseRange) >= 2 {
+			responseTo = pr.UpResponseRange[1]
+		}
+		if statusCode >= responseFrom && statusCode <= responseTo {
+			return pr.ProxyResponse, true
+		}
+	}
+	return statusCode, false
+}
+
 // asyncCollectResponses collects the responses of the upstreams until quit is closed, which is after all the expected
-// responses were collected.
+// responses were collected. The status of the proxy is the status of the upstreams after the mappings of the proxy
+// responses: the highest one if any upstream failed (answered with 400 or more, or didn't answer), so that no upstream
+// that was fine hides it, and else the one of the response that was collected last. A call that got no response from the
+// upstream (it couldn't connect, or timed out) has no status code of its own, and counts as 503 in the statuses of the
+// upstreams and in the status of the proxy, unless a mapping of the proxy responses has a range for the status code 0
+// that it has in its result.
 func (p *Proxy) asyncCollectResponses(out chan *TargetEndpointResponse, quit chan struct{}, wg *sync.WaitGroup, tracker *HTTPProxyTracker, proxyResponses []*ProxyResponse,
-	proxyResponseStatus *int, responseStatuses map[string]map[string]int, responses UpstreamResults) {
+	proxyResponseStatus *int, responseStatuses UpstreamStatuses, responses UpstreamResults) {
 	*proxyResponseStatus = 0
+	worstStatus := 0
 	for {
 		var resp *TargetEndpointResponse
 		select {
@@ -410,35 +505,27 @@ func (p *Proxy) asyncCollectResponses(out chan *TargetEndpointResponse, quit cha
 		case <-quit:
 			return
 		}
-		if responseStatuses[resp.target] == nil {
-			responseStatuses[resp.target] = map[string]int{}
-		}
 		if responses[resp.target] == nil {
 			responses[resp.target] = map[string][]*invocation.InvocationResultResponse{}
 		}
-		responseStatuses[resp.target][resp.endpoint] = resp.response.StatusCode
 		responses[resp.target][resp.endpoint] = append(responses[resp.target][resp.endpoint], resp.response)
-		tracker.IncrementTargetUpstreamStatusCounts(resp.target, resp.endpoint, resp.requestURI, resp.response.StatusCode)
-		remapped := false
-		if proxyResponses != nil {
-			for _, pr := range proxyResponses {
-				if len(pr.UpResponseRange) == 0 {
-					continue
-				}
-				responseFrom := pr.UpResponseRange[0]
-				responseTo := responseFrom
-				if len(pr.UpResponseRange) >= 2 {
-					responseTo = pr.UpResponseRange[1]
-				}
-				if resp.response.StatusCode >= responseFrom && resp.response.StatusCode <= responseTo {
-					*proxyResponseStatus = pr.ProxyResponse
-					remapped = true
-					break
-				}
-			}
+		upstreamStatus := resp.response.StatusCode
+		if upstreamStatus == 0 {
+			upstreamStatus = http.StatusServiceUnavailable
 		}
+		responseStatuses.add(resp.target, resp.endpoint, upstreamStatus)
+		tracker.IncrementTargetUpstreamStatusCounts(resp.target, resp.endpoint, resp.requestURI, upstreamStatus)
+		status, remapped := mapProxyResponse(proxyResponses, resp.response.StatusCode)
 		if !remapped {
-			*proxyResponseStatus = resp.response.StatusCode
+			status = upstreamStatus
+		}
+		if status >= 400 && status > worstStatus {
+			worstStatus = status
+		}
+		if worstStatus > 0 {
+			*proxyResponseStatus = worstStatus
+		} else {
+			*proxyResponseStatus = status
 		}
 		wg.Done()
 	}
@@ -798,6 +885,11 @@ func ProxyRequest(w http.ResponseWriter, r *http.Request) {
 		proxy.invokeTargets(targets, rc)
 		w.Header().Set(constants.HeaderGotoProxyTook, time.Since(start).String())
 		util.SendGotoTrailers(w, r)
+	} else {
+		// Nothing to call an upstream for (e.g. the target was disabled or removed after the request was matched), which is
+		// not left to be answered with the empty 200 that a handler that writes nothing gets.
+		w.WriteHeader(http.StatusBadGateway)
+		fmt.Fprintln(w, "No Response")
 	}
 }
 

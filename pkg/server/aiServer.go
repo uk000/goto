@@ -95,7 +95,14 @@ func configureAndStartAIServer(port int) error {
 		Handler:  h2cHandler,
 		ErrorLog: newServerErrorLog(),
 	}
-	if err := http2.ConfigureServer(jsonRPCServer, h2s); err != nil {
+	// An http2.Server can be configured on one http.Server only (golang.org/x/net panics on the second), and the shared
+	// one is configured on the HTTP server, so this one gets a server of its own with the same timeouts.
+	rpcH2 := &http2.Server{
+		WriteByteTimeout: h2s.WriteByteTimeout,
+		ReadIdleTimeout:  h2s.ReadIdleTimeout,
+		IdleTimeout:      h2s.IdleTimeout,
+	}
+	if err := http2.ConfigureServer(jsonRPCServer, rpcH2); err != nil {
 		log.Fatalf("Failed to configure HTTP2 on JSONRPC Server: %v", err)
 	}
 	return StartHttpServer(jsonRPCServer, true)

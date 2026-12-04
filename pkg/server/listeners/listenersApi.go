@@ -253,11 +253,11 @@ func autoSNI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// isListening tells if the listener has the listener of the network that serves its port.
+// isListening tells if the listener has the listener of the network that serves its port, or the socket of a UDP port.
 func (l *Listener) isListening() bool {
 	l.lock.RLock()
 	defer l.lock.RUnlock()
-	return l.Listener != nil
+	return l.Listener != nil || l.UDPConn != nil
 }
 
 // getListeners reports the listener of a port, the listener ports, or all listeners as JSON.
@@ -326,6 +326,10 @@ func removeListener(w http.ResponseWriter, r *http.Request) {
 		if l.Listener != nil {
 			l.Listener.Close()
 			l.Listener = nil
+		}
+		if l.UDPConn != nil {
+			l.closeUDPConn()
+			l.Open = false
 		}
 		l.lock.Unlock()
 		RemoveListener(l)

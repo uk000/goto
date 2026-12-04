@@ -173,6 +173,36 @@ type TargetTracker struct {
 
 type UpstreamResults map[string]map[string][]*invocation.InvocationResultResponse
 
+// UpstreamStatuses has the status of every upstream call by target and endpoint, in the order that the calls were
+// collected.
+type UpstreamStatuses map[string]map[string][]int
+
+// add records the status of a call to the endpoint of the target.
+func (s UpstreamStatuses) add(target, endpoint string, status int) {
+	if s[target] == nil {
+		s[target] = map[string][]int{}
+	}
+	s[target][endpoint] = append(s[target][endpoint], status)
+}
+
+// MarshalJSON writes the status of an endpoint that was called once as that status, and the statuses of an endpoint
+// that was called several times (by its request count and concurrency) as the list of them, so that the statuses of
+// all the calls are reported and not just the one of the last.
+func (s UpstreamStatuses) MarshalJSON() ([]byte, error) {
+	out := make(map[string]map[string]interface{}, len(s))
+	for target, endpoints := range s {
+		out[target] = make(map[string]interface{}, len(endpoints))
+		for endpoint, statuses := range endpoints {
+			if len(statuses) == 1 {
+				out[target][endpoint] = statuses[0]
+			} else {
+				out[target][endpoint] = statuses
+			}
+		}
+	}
+	return json.Marshal(out)
+}
+
 type ProxyResponse struct {
 	UpResponseRange []int `yaml:"upResponseRange" json:"upResponseRange"`
 	ProxyResponse   int   `yaml:"proxyResponse" json:"proxyResponse"`
@@ -209,10 +239,19 @@ type RequestContext struct {
 	yaml        bool
 	parseJson   bool
 	parseYaml   bool
+	// proxyResponses are the mappings of the statuses of the upstreams to the status of the proxy, as they were when the
+	// request started.
+	proxyResponses []*ProxyResponse
 	// The endpoints of a request report their response headers to the same response, from goroutines of their own.
+	// headersLock guards them, and what is told by them below.
 	headersLock sync.Mutex
-	bodyOnce    sync.Once
-	bodyContent []byte
+	// streamStatus is the status of the first endpoint that streams to answer (as the proxy answers with it), and streamed
+	// tells that the head of the response was sent for the stream, which is once and with the first bytes of it.
+	streamStatus int
+	streamed     bool
+	streamOnce   sync.Once
+	bodyOnce     sync.Once
+	bodyContent  []byte
 }
 
 // bodyReader gives a reader of the body of the request for an endpoint of its own, as the endpoints of a request all

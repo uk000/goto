@@ -21,6 +21,9 @@
 | POST |	/proxy/udp/`{port}`/`{endpoint}`<br/>/delay/`{delay}` | Same as above, with a delay. `{delay}` is a duration (`300ms`) or a range (`100ms-200ms`). The response text is the same as without the delay; `400` `Invalid delay value [bogus]` for an invalid delay. |
 | POST |	/proxy/udp/`{port}`/delay/`{delay}` | Set the delay of all the upstreams of the proxy of the port (a UDP listener must exist on the port). Responses: `200` `Delay configured for UDP port [25089]`; `400` `Invalid delay value [bogus]`; `400` `No listener for port 25098`; `400` `No upstream to configure the delay of on UDP port [N]` if the port has no proxy upstream. |
 
+#### Proxy and UDP server
+A UDP listener is served by the [UDP server](../../server/README.md#udp-apis), which echoes the packets back (with [`Goto-*` headers](../../server/README.md#udp-response-headers) before the payload). The proxy of a port takes over the traffic of the port once it has an upstream that is running: the UDP server then hands every packet to the proxy, and the answer of the upstream goes back to the client as it is, without the headers. When the last upstream of the port is stopped (see `stop` below) the port echoes again.
+
 #### UDP Proxy APIs under `/server/udp`
 A second set of APIs sets up, tunes and stops a UDP proxy per upstream. They are served by any HTTP port of `goto` (`{port}` is the UDP port, so no `/port={port}/` prefix is needed). `{upstream}` is `host:port`, and `{delay}` is a duration (`100ms`) or a range (`100ms-200ms`). They are also listed in the [server README](../../server/README.md#tcp-and-udp-server-apis).
 

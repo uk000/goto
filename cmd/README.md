@@ -42,12 +42,12 @@ Durations (`--startupDelay`, `--shutdownDelay`) are Go durations that need a uni
           <td>* Test with: <pre>curl --unix-socket /tmp/goto.sock http://localhost/version</pre> A listener added via the listeners API can also use a socket by setting its <code>uds</code> field. See <a href="../docs/listeners-example.md#unix-domain-sockets-uds">Unix Domain Sockets</a>.</td>
         </tr>
           <td><pre>--rpcPort, -rpc {port}</pre></td>
-          <td>The default RPC port that will be used to serve A2A and MCP JSONRPC protocol traffic. It is always opened: the argument only changes the port number. Additional RPC ports can be opened via ports list above. </td>
+          <td>The default RPC port that will be used to serve A2A and MCP JSONRPC protocol traffic. It is always opened: the argument only changes the port number. Additional RPC ports can be opened via ports list above. If the port cannot be bound at startup (it is already in use, e.g. by another `goto` instance on the same host), the listener moves to the next free port (3001, 3002, ...) and the instance's JSON-RPC port becomes that port; the log tells which one. While looking for a free port, the ports that the instance is set to use (HTTP, gRPC, and the ones of the ports list) are skipped, and an RPC port that is the HTTP or gRPC port itself moves on even though it is free. Listeners opened via the ports list do not move.</td>
           <td>3000</td>
         </tr>
         <tr>
           <td><pre>--grpcPort, -gp {port}</pre></td>
-          <td>The default gRPC port that will be used to serve gRPC traffic. It is always opened: the argument only changes the port number. Additional gRPC ports can be opened via ports list above. If the port cannot be bound (it is already in use), the process panics at startup.</td>
+          <td>The default gRPC port that will be used to serve gRPC traffic. It is always opened: the argument only changes the port number. Additional gRPC ports can be opened via ports list above. If the port cannot be bound at startup (it is already in use, e.g. by another `goto` instance on the same host), the listener moves to the next free port (1235, 1236, ...), skipping ports that this instance has listeners for, and the instance's gRPC port becomes that port; the log tells which one. A gRPC listener that is opened on an explicit port (via ports list or the listeners API) does not move: if its port can't be bound, it is left out with an error in the log.</td>
           <td>1234</td>
         </tr>
         <tr>
