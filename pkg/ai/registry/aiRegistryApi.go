@@ -21,6 +21,7 @@ import (
 	"goto/pkg/ai/a2a/model"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -55,7 +56,7 @@ func setRoutes(r *mux.Router) {
 // getAgents reports the registered agents, by name and port, as JSON or YAML.
 func getAgents(w http.ResponseWriter, r *http.Request) {
 	agents := TheAgentRegistry.snapshot()
-	util.WriteJsonOrYAMLPayload(w, agents, util.IsAcceptYAML(r))
+	payload.WriteJsonOrYAMLPayload(w, agents, util.IsAcceptYAML(r))
 	util.AddLogMessage(fmt.Sprintf("Reported [%d] agents from registry", len(agents)), r)
 }
 
@@ -63,7 +64,7 @@ func getAgents(w http.ResponseWriter, r *http.Request) {
 func addAgents(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	agents := []*model.Agent{}
-	err := util.ReadJsonPayload(r, &agents)
+	err := payload.ReadJsonPayload(r, &agents)
 	invalid := -1
 	for i, a := range agents {
 		if !isRegistrable(a) {

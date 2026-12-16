@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -88,7 +89,7 @@ func listServices(w http.ResponseWriter, r *http.Request) {
 		msg = "No proto"
 		fmt.Fprintln(w, msg)
 	} else if list := ProtosRegistry.GetService(proto); list != nil {
-		util.WriteJsonPayload(w, list)
+		payload.WriteJsonPayload(w, list)
 	} else {
 		msg = fmt.Sprintf("No services in proto [%s]", proto)
 		fmt.Fprintln(w, msg)
@@ -106,7 +107,7 @@ func listMethods(w http.ResponseWriter, r *http.Request) {
 		msg = "No proto"
 		fmt.Fprintln(w, msg)
 	} else if serviceMethods := ProtosRegistry.ListMethods(service); serviceMethods != nil {
-		util.WriteJsonPayload(w, serviceMethods)
+		payload.WriteJsonPayload(w, serviceMethods)
 	}
 	util.AddLogMessage(msg, r)
 }
@@ -121,6 +122,6 @@ func clearProtos(w http.ResponseWriter, r *http.Request) {
 
 // getProtos serves the registered services grouped by proto.
 func getProtos(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, ProtosRegistry.servicesByProto)
+	payload.WriteJsonPayload(w, ProtosRegistry.servicesByProto)
 	util.AddLogMessage("Protos reported", r)
 }

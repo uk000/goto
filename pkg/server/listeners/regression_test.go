@@ -188,7 +188,7 @@ func TestAddListenerRefusesInvalidPortOfTCPListener(t *testing.T) {
 // open when the call that added it checks it.
 func TestAddListenerOverAnotherKindOpensItOnce(t *testing.T) {
 	setup(t)
-	port := freePort(t)
+	port := freeTCPAndUDPPort(t)
 	forget(t, port)
 	if err := AddListener(port, true, false, ""); err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestAddListenerOverAnotherKindOpensItOnce(t *testing.T) {
 	if l := GetListenerForPort(port); l == nil || !l.IsUDP || !l.Open || l.UDPConn == nil {
 		t.Errorf("listener = %+v, want an open UDP listener", l)
 	}
-	grpcPort := freePort(t)
+	grpcPort := freeTCPAndUDPPort(t)
 	forget(t, grpcPort)
 	if err := AddListener(grpcPort, true, false, ""); err != nil {
 		t.Fatal(err)

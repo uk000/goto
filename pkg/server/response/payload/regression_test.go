@@ -24,13 +24,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"goto/pkg/constants"
-	"goto/pkg/types"
 	"goto/pkg/util"
-
-	"gopkg.in/yaml.v3"
 )
 
 // panics runs f and returns what it panicked with, or nil.
@@ -159,13 +155,13 @@ func TestRegressionHeaderValueIsMatchedForNamesWithCapitals(t *testing.T) {
 		t.Fatal(err)
 	}
 	uri := e.uri("/regression-header")
-	if !match.match(uri, http.Header{"X-Env": {"prod"}}, map[string][]string{"Mode": {"fast"}}) {
+	if !match.Match(uri, http.Header{"X-Env": {"prod"}}, map[string][]string{"Mode": {"fast"}}) {
 		t.Errorf("the match does not match the values that it asks for")
 	}
-	if match.match(uri, http.Header{"X-Env": {"dev"}}, map[string][]string{"Mode": {"fast"}}) {
+	if match.Match(uri, http.Header{"X-Env": {"dev"}}, map[string][]string{"Mode": {"fast"}}) {
 		t.Errorf("the match matched another value of the header")
 	}
-	if match.match(uri, http.Header{"X-Env": {"prod"}}, map[string][]string{"Mode": {"slow"}}) {
+	if match.Match(uri, http.Header{"X-Env": {"prod"}}, map[string][]string{"Mode": {"slow"}}) {
 		t.Errorf("the match matched another value of the query")
 	}
 }
@@ -192,44 +188,6 @@ func TestRegressionNamesWithStreamOrBinaryDoNotChangeTheKindOfPayload(t *testing
 	rr = e.get("/x", "Binary", "on")
 	if rr.Body.String() != "text for the binary header" || header(rr, constants.HeaderContentType) != "plain/text" {
 		t.Errorf("response for the header with binary in its name = %q of type %q", rr.Body.String(), header(rr, constants.HeaderContentType))
-	}
-}
-
-// A payload without a delay made ranging over it with a delay panic.
-func TestRegressionRangeTextWithDelayWithoutDelayDoesNotPanic(t *testing.T) {
-	p := &Payload{TextStream: []string{"a", "b"}, StreamCount: 2}
-	calls := 0
-	if r := panics(func() {
-		p.RangeTextWithDelay(0, nil, func(string, int, bool) (bool, error) { calls++; return true, nil })
-		p.RangeTextWithDelay(0, &types.Duration{Duration: time.Millisecond}, func(string, int, bool) (bool, error) { calls++; return true, nil })
-	}); r != nil {
-		t.Fatalf("ranging with a delay over a payload that has none panicked: %v", r)
-	}
-	if calls != 4 {
-		t.Errorf("%d items were given, want 4", calls)
-	}
-}
-
-// A stream of nothing that was to be repeated a number of times never ended.
-func TestRegressionStreamOfNothingEnds(t *testing.T) {
-	p := &Payload{TextStream: []string{}, StreamCount: 3}
-	done := make(chan struct{})
-	go func() {
-		p.RangeText(0, func(string, int, bool) (bool, error) { return true, nil })
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("ranging over a stream of nothing does not end")
-	}
-}
-
-// Marshaling a payload to YAML marshaled it again, over and over, until the stack was exhausted.
-func TestRegressionPayloadCanBeMarshaledToYAML(t *testing.T) {
-	out, err := yaml.Marshal(&Payload{Text: "hello"})
-	if err != nil || !strings.Contains(string(out), "text: hello") {
-		t.Errorf("YAML = %q, err %v", string(out), err)
 	}
 }
 
@@ -322,12 +280,6 @@ func TestRegressionPayloadIsExtendedToTheSize(t *testing.T) {
 	got := e.get("/x").Body.String()
 	if len(got) != 12 || !strings.HasPrefix(got, "abc") {
 		t.Errorf("payload = %q, want 12 bytes starting with abc", got)
-	}
-	var fixed []byte
-	if p := panics(func() { fixed = FixPayload([]byte("abc"), -1) }); p != nil {
-		t.Errorf("FixPayload with a negative size panicked: %v", p)
-	} else if string(fixed) != "abc" {
-		t.Errorf("FixPayload with a negative size = %q, want the payload as it was", fixed)
 	}
 }
 

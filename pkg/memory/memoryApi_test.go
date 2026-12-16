@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -286,10 +287,51 @@ func TestAPIRoutesOnlyAcceptTheirMethods(t *testing.T) {
 		{"GET", "/memory/context/c/add/k=v"},
 		{"POST", "/memory/context/c/memory"},
 		{"POST", "/memory/contexts"},
+		{"GET", "/memory/contexts/clear"},
 		{"GET", "/memory/context/k/memory/from/header/h"},
 	} {
 		if rr := call(t, port, tc.method, tc.target, ""); rr.Code != http.StatusMethodNotAllowed && rr.Code != http.StatusNotFound {
 			t.Errorf("%s %s = %d, want 405/404", tc.method, tc.target, rr.Code)
 		}
+	}
+}
+
+func TestAPIClearMemory(t *testing.T) {
+	m, port := registeredManager(t)
+	other, _ := registeredManager(t)
+	m.GetOrAddContext("c1").Add("k1", "v1")
+	m.GetOrAddContext("c2").Add("k2", "v2")
+	other.GetOrAddContext("c1").Add("k1", "other")
+	wantStatus(t, call(t, port, "POST", "/memory/contexts/add/c3", ""), 200)
+	wantStatus(t, call(t, port, "POST", "/memory/context/key1/from/header/X-Ctx", ""), 200)
+	wantStatus(t, call(t, port, "POST", "/memory/context/key1/memory/from/header/X-Name", ""), 200)
+
+	rr := call(t, port, "POST", "/memory/contexts/clear", "")
+	wantStatus(t, rr, 200)
+	if want := "Cleared memory of port [" + strconv.Itoa(port) + "]"; !strings.Contains(rr.Body.String(), want) {
+		t.Errorf("body = %q, want it to have %q", rr.Body.String(), want)
+	}
+	if got := m.GetContexts(); len(got) != 0 {
+		t.Errorf("contexts = %v, want none after the clear", got)
+	}
+	// what is read afterwards has none of what was stored (a read gives the context of no name, which it adds)
+	rr = call(t, port, "GET", "/memory/contexts/memory", "")
+	wantStatus(t, rr, 200)
+	if got := strings.TrimSpace(rr.Body.String()); strings.Contains(got, "c1") || strings.Contains(got, "k1") || strings.Contains(got, "c3") {
+		t.Errorf("memory after the clear = %s, want none of what was stored", got)
+	}
+	// the memory of another port is not touched
+	if got := other.GetOrAddContext("c1").Get("k1"); got != "other" {
+		t.Errorf("memory of the other port = %q, want it as it was", got)
+	}
+	// the extractors that are configured are not removed
+	if !m.HasAnyMatches() || m.getExtractor("key1") == nil {
+		t.Fatal("the clear must leave the extractors that are configured")
+	}
+	// clearing memory that is empty is fine, and what is stored after the clear is kept
+	wantStatus(t, call(t, port, "POST", "/memory/contexts/clear", ""), 200)
+	wantStatus(t, call(t, port, "POST", "/memory/context/c4/add/k=v", ""), 200)
+	if got := m.GetOrAddContext("c4").Get("k"); got != "v" || len(m.GetContexts()) != 1 {
+		t.Errorf("after the clear: k = %q, contexts = %v, want the one context that was added", got, m.GetContexts())
 	}
 }

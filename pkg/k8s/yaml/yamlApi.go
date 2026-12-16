@@ -22,6 +22,7 @@ import (
 	"goto/pkg/k8s/store"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -60,7 +61,7 @@ func apiStoreYaml(w http.ResponseWriter, r *http.Request) {
 	yamlName := util.GetStringParamValue(r, "yamlName")
 	if list, errs := store.Kstore.StoreYaml(yamlName, r.Body); len(errs) == 0 {
 		fmt.Fprintf(w, "Stored %d resources from Yaml\n", len(list))
-		util.WriteYaml(w, list)
+		payload.WriteYaml(w, list)
 	} else {
 		fmt.Fprintf(w, "Failed to store resources from Yaml with errors: %v\n", errs)
 	}
@@ -100,9 +101,9 @@ func apiGetResources(w http.ResponseWriter, r *http.Request) {
 	kind := util.GetStringParamValue(r, "kind")
 	if result := store.Kstore.Get(yamlName, namespace, kind); result != nil {
 		if util.IsAcceptJSON(r) {
-			util.WriteJson(w, result)
+			payload.WriteJson(w, result)
 		} else {
-			util.WriteYaml(w, result)
+			payload.WriteYaml(w, result)
 		}
 	} else {
 		// The status is written before the body, or it is the one of the body: 200.

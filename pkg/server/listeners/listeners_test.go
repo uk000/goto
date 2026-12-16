@@ -126,22 +126,70 @@ func closedCount(port int) int {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for attempt := 0; attempt < 100; attempt++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		// the listeners bind all addresses, so a port that something else holds on one of them is not free
+		if all, err := net.Listen("tcp", fmt.Sprintf(":%d", port)); err == nil {
+			all.Close()
+			return port
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free TCP port was found")
+	return 0
 }
 
+// udpPortIsFree tells if the port can be bound the way that the listeners (all IPv4 addresses) and the tests (all
+// addresses) bind it, and on the loopback address.
+func udpPortIsFree(port int) bool {
+	for _, addr := range []*net.UDPAddr{
+		{IP: net.IPv4zero, Port: port},
+		{Port: port},
+		{IP: net.IPv4(127, 0, 0, 1), Port: port},
+	} {
+		c, err := net.ListenUDP("udp", addr)
+		if err != nil {
+			return false
+		}
+		c.Close()
+	}
+	return true
+}
+
+// freeUDPPort gives a port that UDP listeners can bind. A port that is picked by binding to port 0 on the loopback
+// address can be held by another socket that is bound to IPv4 only, so a candidate is taken only if it can be bound as
+// the listeners and the tests bind it.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
+	for attempt := 0; attempt < 100; attempt++ {
+		probe, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := probe.LocalAddr().(*net.UDPAddr).Port
+		probe.Close()
+		if udpPortIsFree(port) {
+			return port
+		}
 	}
-	defer c.Close()
-	return c.LocalAddr().(*net.UDPAddr).Port
+	t.Fatal("no free UDP port was found")
+	return 0
+}
+
+// freeTCPAndUDPPort gives a port that is free for both TCP and UDP listeners, for the tests that open both on a port.
+func freeTCPAndUDPPort(t *testing.T) int {
+	t.Helper()
+	for attempt := 0; attempt < 100; attempt++ {
+		if port := freePort(t); udpPortIsFree(port) {
+			return port
+		}
+	}
+	t.Fatal("no port that is free for TCP and UDP was found")
+	return 0
 }
 
 // isListening tells if something accepts connections on the port.
@@ -162,7 +210,31 @@ func forget(t *testing.T, port int) {
 			l.Close()
 			RemoveListener(l)
 		}
+		// A listener that is served by a server of its own is forgotten by that server's goroutine, when its listener
+		// is closed, and that is after Close returns. The next test counts the servers, so it must not find this one.
+		deadline := time.Now().Add(ioTimeout)
+		for hasListenerServerOnPort(port) {
+			if time.Now().After(deadline) {
+				t.Errorf("the server of the listener on port %d is still registered after the listener was closed", port)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
 	})
+}
+
+// hasListenerServerOnPort tells if a server of a listener on the port is registered. The listeners are identified by the
+// port and the generation of the listener.
+func hasListenerServerOnPort(port int) bool {
+	prefix := fmt.Sprintf("%d-", port)
+	listenerServersLock.Lock()
+	defer listenerServersLock.Unlock()
+	for _, id := range listenerServers {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // closeAfter closes the listener when the test is over, for the listeners that are not stored.
@@ -570,7 +642,7 @@ func TestRemoveListenerChecksTheRegisteredListenerOfEachKind(t *testing.T) {
 	setup(t)
 	for _, kind := range []string{"grpc", "udp"} {
 		t.Run(kind, func(t *testing.T) {
-			port := freePort(t)
+			port := freeTCPAndUDPPort(t)
 			registered := &Listener{Port: port, IsGRPC: kind == "grpc", IsUDP: kind == "udp"}
 			other := &Listener{Port: port, IsGRPC: registered.IsGRPC, IsUDP: registered.IsUDP}
 			byKind := func() map[int]*Listener {
@@ -875,7 +947,7 @@ func TestOpenListenerWithoutServerDoesNotCrash(t *testing.T) {
 
 func TestAddListenerTCPAndUDP(t *testing.T) {
 	setup(t)
-	port := freePort(t)
+	port := freeTCPAndUDPPort(t)
 	forget(t, port)
 	if err := AddListener(port, true, false, ""); err != nil {
 		t.Fatal(err)
@@ -1106,7 +1178,7 @@ func TestValidateUDPListener(t *testing.T) {
 	if err := AddListener(port, false, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	tcpPort := freePort(t)
+	tcpPort := freeTCPAndUDPPort(t)
 	forget(t, tcpPort)
 	if err := AddListener(tcpPort, true, false, ""); err != nil {
 		t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 	"goto/pkg/invocation"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -67,7 +68,7 @@ func SetRoutes(r *mux.Router) {
 func addTarget(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	t := &Target{}
-	if err := util.ReadJsonPayload(r, t); err == nil {
+	if err := payloadutil.ReadJsonPayload(r, t); err == nil {
 		if err := Client.AddTarget(t, r); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			msg = fmt.Sprintf("Invalid target spec: %s", err.Error())
@@ -126,13 +127,13 @@ func clearTargets(w http.ResponseWriter, r *http.Request) {
 func getTargets(w http.ResponseWriter, r *http.Request) {
 	if t, present := util.GetStringParam(r, "target"); present {
 		if payload, found := Client.getTargetsPayload(t); found {
-			util.WriteStringJsonPayload(w, payload)
+			payloadutil.WriteStringJsonPayload(w, payload)
 		} else {
-			util.WriteErrorJson(w, "Target not found: "+t)
+			payloadutil.WriteErrorJson(w, "Target not found: "+t)
 		}
 	} else {
 		payload, _ := Client.getTargetsPayload("")
-		util.WriteStringJsonPayload(w, payload)
+		payloadutil.WriteStringJsonPayload(w, payload)
 	}
 	if global.Flags.EnableClientLogs {
 		util.AddLogMessage("Reporting targets", r)
@@ -203,7 +204,7 @@ func clearTrackingTimeBuckets(w http.ResponseWriter, r *http.Request) {
 
 // getTrackingTimeBuckets reports the tracked time buckets as JSON.
 func getTrackingTimeBuckets(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, Client.getTrackingTimeBuckets())
+	payloadutil.WriteJsonPayload(w, Client.getTrackingTimeBuckets())
 	if global.Flags.EnableClientLogs {
 		util.AddLogMessage("Tracking TimeBuckets Reported", r)
 	}
@@ -211,7 +212,7 @@ func getTrackingTimeBuckets(w http.ResponseWriter, r *http.Request) {
 
 // getInvocationResults reports the per-invocation results as JSON.
 func getInvocationResults(w http.ResponseWriter, r *http.Request) {
-	util.WriteStringJsonPayload(w, results.GetInvocationResultsJSON(false))
+	payloadutil.WriteStringJsonPayload(w, results.GetInvocationResultsJSON(false))
 	if global.Flags.EnableClientLogs {
 		util.AddLogMessage("Reporting results", r)
 	}
@@ -219,7 +220,7 @@ func getInvocationResults(w http.ResponseWriter, r *http.Request) {
 
 // getResults reports the per-target results as JSON.
 func getResults(w http.ResponseWriter, r *http.Request) {
-	util.WriteStringJsonPayload(w, results.GetTargetsResultsJSON(false))
+	payloadutil.WriteStringJsonPayload(w, results.GetTargetsResultsJSON(false))
 	if global.Flags.EnableClientLogs {
 		util.AddLogMessage("Reporting results", r)
 	}
@@ -236,7 +237,7 @@ func getActiveTargets(w http.ResponseWriter, r *http.Request) {
 	result["activeCount"] = pc.activeTargetsCount
 	pc.targetsLock.RUnlock()
 	result["activeInvocations"] = invocation.GetActiveInvocations()
-	util.WriteJsonPayload(w, result)
+	payloadutil.WriteJsonPayload(w, result)
 }
 
 // clearResults clears all invocation and target results.

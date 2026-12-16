@@ -21,6 +21,7 @@ import (
 	"fmt"
 	mcpserver "goto/pkg/ai/mcp/server"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"reflect"
@@ -160,7 +161,7 @@ func (m *MCP) sendMCPServers(servers []any) {
 		return
 	}
 	url := fmt.Sprintf("%s/mcpapi/servers/add", currentContext.RemoteGotoURL)
-	json := util.ToJSONBytes(servers)
+	json := payload.ToJSONBytes(servers)
 	if json == nil {
 		log.Printf("error marshalling Server JSON: %+v", servers)
 		return
@@ -193,7 +194,7 @@ func (m *MCP) sendMCPConfigs(server *MCPServer) {
 		if data == nil || reflect.ValueOf(data).IsNil() {
 			return
 		}
-		json := util.ToJSONBytes(data)
+		json := payload.ToJSONBytes(data)
 		if json == nil {
 			log.Printf("JSON marshalling error. Server [%s] JSON: %+v", server.name, data)
 			return

@@ -25,6 +25,7 @@ import (
 	"goto/pkg/server/response/payload"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"log"
 	"sort"
 	"strings"
@@ -560,7 +561,7 @@ func (m *GRPCServiceMethod) GetResponsePayload() GRPCResponsePayload {
 
 // ProcessAndSetPayload registers the payload as the RPC response payload of the method on the port with the payload manager, and on success applies the payload and the stream delay to the method.
 func (m *GRPCServiceMethod) ProcessAndSetPayload(port int, data any, matches []*payload.RequestMatch, capture *payload.RequestCapture, contentType, delay string, streamCount int) error {
-	content := util.ToJSONBytes(data)
+	content := payloadutil.ToJSONBytes(data)
 	isStream := m.IsServerStream || m.IsBidiStream
 	delayMin, delayMax, delayCount, _ := types.ParseDurationRange(delay)
 	methodURI := m.GetURI() + "*"
@@ -627,7 +628,7 @@ func payloadsToMessages(payloads [][]byte, desc protoreflect.MessageDescriptor) 
 	for _, payload := range payloads {
 		json := util.JSONFromBytes(payload)
 		msg := dynamicpb.NewMessage(desc)
-		if err = fillInput(msg, util.ToJSONBytes(json)); err != nil {
+		if err = fillInput(msg, payloadutil.ToJSONBytes(json)); err != nil {
 			return nil, err
 		} else {
 			log.Printf("payloadsToMessages: %+v, %+s\n", json, protojson.Format(msg))
@@ -641,7 +642,7 @@ func payloadsToMessages(payloads [][]byte, desc protoreflect.MessageDescriptor) 
 func jsonsToMessages(jsons []any, desc protoreflect.MessageDescriptor) (messages []proto.Message, err error) {
 	for _, json := range jsons {
 		msg := dynamicpb.NewMessage(desc)
-		if err = fillInput(msg, util.ToJSONBytes(json)); err != nil {
+		if err = fillInput(msg, payloadutil.ToJSONBytes(json)); err != nil {
 			return nil, err
 		} else {
 			messages = append(messages, msg)

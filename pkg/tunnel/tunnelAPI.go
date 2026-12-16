@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -140,7 +141,7 @@ func getTunnelTracking(w http.ResponseWriter, r *http.Request) {
 	for port, pt := range snapshotTunnels() {
 		counts[port] = pt.Traffic
 	}
-	util.WriteJsonPayload(w, counts)
+	payload.WriteJsonPayload(w, counts)
 	util.AddLogMessage("Reported Tunnel Tracking", r)
 }
 
@@ -165,7 +166,7 @@ func getTunnelTrafficLog(w http.ResponseWriter, r *http.Request) {
 	pt := GetOrCreatePortTunnel(port)
 	pt.lock.RLock()
 	defer pt.lock.RUnlock()
-	util.WriteJsonPayload(w, pt.Traffic)
+	payload.WriteJsonPayload(w, pt.Traffic)
 	util.AddLogMessage("Reported Tunnel Tracking", r)
 }
 
@@ -175,12 +176,12 @@ func getActiveTunnels(w http.ResponseWriter, r *http.Request) {
 	pt := GetOrCreatePortTunnel(port)
 	pt.lock.RLock()
 	defer pt.lock.RUnlock()
-	util.WriteJsonPayload(w, pt.ProxyTunnels)
+	payload.WriteJsonPayload(w, pt.ProxyTunnels)
 	util.AddLogMessage("Reported Active Tunnels", r)
 }
 
 // getTunnels reports the configured tunnels of every port.
 func getTunnels(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, snapshotTunnels())
+	payload.WriteJsonPayload(w, snapshotTunnels())
 	util.AddLogMessage("Reported Tunnels", r)
 }

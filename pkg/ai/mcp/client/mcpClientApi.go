@@ -23,6 +23,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"net/http"
@@ -139,9 +140,9 @@ func listTools(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if namesOnly {
-			util.WriteJsonPayload(w, names)
+			payload.WriteJsonPayload(w, names)
 		} else {
-			util.WriteJsonPayload(w, result)
+			payload.WriteJsonPayload(w, result)
 		}
 		msg = fmt.Sprintf("Fetched from MCP Server [%s]: [%d] tools", url, len(toolsList.Tools))
 		if !toolsOnly {
@@ -194,7 +195,7 @@ func callTool(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(responseStatus)
 	if output != nil {
-		util.WriteJsonPayload(w, output)
+		payload.WriteJsonPayload(w, output)
 	} else {
 		fmt.Fprintln(w, msg)
 	}
@@ -300,6 +301,6 @@ func getDetails(w http.ResponseWriter, r *http.Request) {
 	} else {
 		output = namedClientPayloadsSnapshot()
 	}
-	util.WriteJsonOrYAMLPayload(w, output, yaml)
+	payload.WriteJsonOrYAMLPayload(w, output, yaml)
 	util.AddLogMessage(fmt.Sprintf("Client [%s] details: [%+v]", name, output), r)
 }

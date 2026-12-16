@@ -21,6 +21,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/invocation"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"strconv"
 	"strings"
@@ -119,7 +120,7 @@ func storeJobResultsInRegistryLocker(jobID string, runIndex int, jobResults []*J
 		url := global.Self.RegistryURL + "/registry/peers/" + global.Self.Name + "/" + global.Self.Address + "/locker/store/" + key
 		if resp, err := registryClient.Post(url, ContentTypeJSON,
 			strings.NewReader(util.ToJSONText(jobResults))); err == nil {
-			util.CloseResponse(resp)
+			payloadutil.CloseResponse(resp)
 		}
 	}
 }

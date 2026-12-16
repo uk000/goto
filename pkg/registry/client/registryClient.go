@@ -25,6 +25,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/transport"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"strings"
 )
@@ -188,7 +189,7 @@ func (rc *RegistryClient) postWithInputAndOutput(url string, input any, callback
 	}
 	resp, err := rc.client.HTTP().Post(url, constants.ContentTypeJSON, body)
 	if resp != nil {
-		defer util.CloseResponse(resp)
+		defer payload.CloseResponse(resp)
 	}
 	if err != nil {
 		return err
@@ -223,7 +224,7 @@ func (rc *RegistryClient) get(url string) (data []byte, err error) {
 		return nil, err
 	}
 	// the body is to be read and closed whatever the status is, or the connection can't be used again
-	defer util.CloseResponse(resp)
+	defer payload.CloseResponse(resp)
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("Failed to get data from registry with status code: %d, status: %s. URL: %s", resp.StatusCode, resp.Status, url)
 	}

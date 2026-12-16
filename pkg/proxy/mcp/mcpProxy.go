@@ -19,9 +19,9 @@ package mcpproxy
 import (
 	"bytes"
 	"errors"
-	"goto/pkg/server/response/status"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/status"
 	"maps"
 	"net/http"
 	"sync"

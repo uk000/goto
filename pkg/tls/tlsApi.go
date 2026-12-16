@@ -30,6 +30,7 @@ import (
 	"goto/pkg/server/middleware"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"math/big"
 	"net/http"
 	"strings"
@@ -175,7 +176,7 @@ func getCAJWKS(w http.ResponseWriter, r *http.Request) {
 	jwks := DefaultCAJWKS
 	lock.RUnlock()
 	util.AddLogMessage("Sent CA JWKS", r)
-	util.WriteJsonPayload(w, jwks)
+	payload.WriteJsonPayload(w, jwks)
 }
 
 // getDefaultCACert returns the public key of the default CA signing key as PEM.
@@ -322,7 +323,7 @@ func getCACerts(w http.ResponseWriter, r *http.Request) {
 	}
 	lock.RUnlock()
 	util.AddLogMessage("Sent CA certs", r)
-	fmt.Fprintln(w, util.ToYaml(caCerts))
+	fmt.Fprintln(w, payload.ToYaml(caCerts))
 }
 
 // getCerts reports the details of each registered certificate (issuer, validity, subject, usages, SANs and fingerprint) in an openssl-like text format.

@@ -20,6 +20,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/invocation"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"log"
 	"time"
 )
@@ -81,7 +82,7 @@ func (jm *JobManager) invokeHttpTarget(job *Job, jobRun *JobRunContext, iteratio
 							payload = result.Response.Payload
 							// the transforms are those of the job that gets the payload, which may not be an HTTP job
 							if triggered.httpTask != nil && len(triggered.httpTask.Transforms) > 0 {
-								payload = []byte(util.TransformPayload(string(payload), triggered.httpTask.Transforms, util.IsYAMLContentType(result.Response.Headers)))
+								payload = []byte(payloadutil.TransformPayload(string(payload), triggered.httpTask.Transforms, util.IsYAMLContentType(result.Response.Headers)))
 							}
 						}
 						go jm.runJobWithInput(outputTrigger.Name, nil, payload)

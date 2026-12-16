@@ -17,7 +17,7 @@
 package jsonrpc
 
 import (
-	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 )
 
@@ -128,7 +128,7 @@ func ParseJSONRPCRequest(b io.Reader) (*JSONRPCRequest, error) {
 	m := &JSONRPCRequest{
 		MCPMethod: &MCPMethods{},
 	}
-	if err := util.ReadJsonPayloadFromBody(b, m); err != nil {
+	if err := payload.ReadJsonPayloadFromBody(b, m); err != nil {
 		return nil, err
 	}
 	switch m.Method {

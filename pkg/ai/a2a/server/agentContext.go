@@ -29,6 +29,7 @@ import (
 	"goto/pkg/server/intercept"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"goto/pkg/util/timeline"
 	"log"
 	"net/http"
@@ -619,7 +620,7 @@ func (ac *AgentContext) notifyEndSession(msg string, data any, success bool) {
 			log.Printf("Failed to send timeline to client with error: %s", err.Error())
 		}
 	}
-	if path, err := util.StoreFile(os.TempDir(), ac.agent.ID+".json", util.ToJSONBytes(ac.timeline)); err == nil {
+	if path, err := util.StoreFile(os.TempDir(), ac.agent.ID+".json", payload.ToJSONBytes(ac.timeline)); err == nil {
 		log.Printf("Stored result at path: %s\n", path)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"goto/pkg/server/middleware"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"strconv"
 	"strings"
@@ -192,7 +193,7 @@ func setPayloadTransform(w http.ResponseWriter, r *http.Request) {
 		contentType = constants.ContentTypeJSON
 	}
 	var transforms []*util.Transform
-	if err := util.ReadJsonPayload(r, &transforms); err == nil {
+	if err := payloadutil.ReadJsonPayload(r, &transforms); err == nil {
 		uri := util.GetStringParamValue(r, "uri")
 		if uri != "" && transforms != nil {
 			pr.setURIResponsePayload(isGRPC, isStream, nil, false, uri, contentType, transforms, delayMin, delayMax)
@@ -263,7 +264,7 @@ func clearResponsePayload(w http.ResponseWriter, r *http.Request) {
 
 // getResponsePayload reports the payloads configured for the request's port as JSON.
 func getResponsePayload(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, PayloadManager.getPortResponse(r))
+	payloadutil.WriteJsonPayload(w, PayloadManager.getPortResponse(r))
 }
 
 // respondWithPayload responds with a random string payload of the requested size (default 100) and sets its length headers.

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"net/http"
 
@@ -36,6 +37,7 @@ func setRoutes(r *mux.Router) {
 
 	util.AddRoute(memoryRouter, "/contexts/add/{context}", addContext, "POST")
 	util.AddRoute(memoryRouter, "/context/{context}/add/{key}={value}", addItem, "POST")
+	util.AddRoute(memoryRouter, "/contexts/clear", clearMemory, "POST")
 
 	util.AddRoute(memoryRouter, "/context/{ctxkey}/from/header/{header}", addContextMatch, "POST")
 	util.AddRouteQ(memoryRouter, "/context/{ctxkey}/from/uri", addContextMatch, "uri", "POST")
@@ -82,6 +84,15 @@ func addContext(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		msg = "Missing context"
 	}
+	fmt.Fprintln(w, msg)
+	util.AddLogMessage(msg, r)
+}
+
+// clearMemory removes all the contexts of the request's port, and what they have stored.
+func clearMemory(w http.ResponseWriter, r *http.Request) {
+	port := util.GetRequestOrListenerPortNum(r)
+	GetMemoryManager(port).Clear()
+	msg := fmt.Sprintf("Cleared memory of port [%d]", port)
 	fmt.Fprintln(w, msg)
 	util.AddLogMessage(msg, r)
 }
@@ -194,7 +205,7 @@ func setPayloadTransform(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	msg := ""
 	var transforms []*util.Transform
-	if err := util.ReadJsonPayload(r, &transforms); err == nil {
+	if err := payload.ReadJsonPayload(r, &transforms); err == nil {
 		m := GetMemoryManager(port)
 		ctxkey := util.GetStringParamValue(r, "ctxkey")
 		if err := m.SetBodyTransformation(ctxkey, transforms); err != nil {
@@ -244,7 +255,7 @@ func getMemoryExtractors(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	ctxKey := util.GetStringParamValue(r, "ctxkey")
 	data := GetMemoryManager(port).GetContextExtractors(ctxKey)
-	util.WriteJsonPayload(w, data)
+	payload.WriteJsonPayload(w, data)
 	util.AddLogMessage("Reported Context Extractors", r)
 }
 
@@ -261,9 +272,9 @@ func getMemory(w http.ResponseWriter, r *http.Request) {
 	if key != "" {
 		fmt.Fprintln(w, memory.Get(key))
 	} else if ctx != "" {
-		util.WriteJsonPayload(w, memory)
+		payload.WriteJsonPayload(w, memory)
 	} else {
-		util.WriteJsonPayload(w, mm.GetContexts())
+		payload.WriteJsonPayload(w, mm.GetContexts())
 	}
 	util.AddLogMessage(fmt.Sprintf("Reported Memory for Context [%s] Key [%s]", ctx, key), r)
 }

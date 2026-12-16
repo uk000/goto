@@ -77,6 +77,7 @@ func ctlApply(args []string) {
 		processMCP(config)
 		processA2A(config)
 		processProxy(config)
+		processHTTP(config)
 	}
 }
 

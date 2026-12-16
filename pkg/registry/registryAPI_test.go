@@ -1305,8 +1305,6 @@ func TestGetLockerLabels_Default(t *testing.T) {
 // Peer lockers, targets results
 // ---------------------------------------------------------------------------------------------
 
-// v0.8.x panicked here (nil passed to util.WriteJsonPayload): with the current locker label, or without a label
-// (the peer routes under /registry/peers read the current locker), or for a key that doesn't exist.
 func TestGetFromPeerLocker_CurrentLockerAndMissingData(t *testing.T) {
 	t.Run("no label and only the default locker exists", func(t *testing.T) {
 		h := newHarness(t)

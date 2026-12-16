@@ -27,6 +27,7 @@ import (
 	"goto/pkg/server/listeners"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"strconv"
@@ -69,12 +70,12 @@ func addExtAuthzRulesAPI(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	body, err := io.ReadAll(r.Body)
 	if err == nil {
-		err = util.ReadJsonPayloadFromBody(bytes.NewReader(body), &rule)
+		err = payload.ReadJsonPayloadFromBody(bytes.NewReader(body), &rule)
 	}
 	if err == nil && rule.Header != "" {
 		rules = append(rules, rule)
 	} else {
-		if err := util.ReadJsonPayloadFromBody(bytes.NewReader(body), &rules); err != nil {
+		if err := payload.ReadJsonPayloadFromBody(bytes.NewReader(body), &rules); err != nil {
 			status = http.StatusBadRequest
 			msg = "Invalid ext authz rules payload"
 		} else if len(rules) == 0 {
@@ -103,7 +104,7 @@ func addExtAuthzRulesAPI(w http.ResponseWriter, r *http.Request) {
 
 // getExtAuthzRulesAPI reports the stored ext authz rules.
 func getExtAuthzRulesAPI(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, GetExtAuthzRules())
+	payload.WriteJsonPayload(w, GetExtAuthzRules())
 }
 
 // removeExtAuthzRulesAPI removes the ext authz rule of the header and value in the query, or all of the rules if no header is given.
@@ -197,9 +198,9 @@ func getActiveServices(w http.ResponseWriter, r *http.Request) {
 	lock.RLock()
 	defer lock.RUnlock()
 	if port > 0 {
-		util.WriteJsonPayload(w, ActiveServices[port])
+		payload.WriteJsonPayload(w, ActiveServices[port])
 	} else {
-		util.WriteJsonPayload(w, ActiveServices)
+		payload.WriteJsonPayload(w, ActiveServices)
 	}
 }
 
@@ -216,7 +217,7 @@ func knownServices() any {
 
 // getServices reports the services that are known, whether they are served or not.
 func getServices(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, knownServices())
+	payload.WriteJsonPayload(w, knownServices())
 }
 
 // loadReflectedServices loads the services of an upstream gRPC server through reflection, and reports the known services.
@@ -240,6 +241,6 @@ func loadReflectedServices(w http.ResponseWriter, r *http.Request) {
 		msg = err.Error()
 		return
 	}
-	util.WriteJsonPayload(w, knownServices())
+	payload.WriteJsonPayload(w, knownServices())
 	util.AddLogMessage("Remote services loaded", r)
 }

@@ -24,6 +24,7 @@ import (
 	"goto/pkg/server/echo"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 
 	"github.com/gorilla/mux"
 )
@@ -49,7 +50,7 @@ func SendDefaultResponse(w http.ResponseWriter, r *http.Request) {
 	response := echo.GetEchoResponseForRequest(w, r)
 	response["At"] = time.Now().Local().Format(time.DateTime)
 	response["Goto-Port"] = util.GetRequestOrListenerPort(r)
-	util.WriteJsonOrYAMLPayload(w, response, util.IsAcceptYAML(r))
+	payload.WriteJsonOrYAMLPayload(w, response, util.IsAcceptYAML(r))
 }
 
 // middlewareFunc calls the next handler, or at the end of the chain sends the default response unless the request is known non-traffic.

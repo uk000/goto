@@ -61,15 +61,36 @@ func call(method, target string) *httptest.ResponseRecorder {
 	return rr
 }
 
-// freeUDPPort gives a port that nothing is using now.
+// freeUDPPort gives a port that nothing is using now. A port that the system gives for a socket to bind is not enough: the
+// system can give a port that another socket (of an earlier test, or of another process) holds for IPv4 only, and the
+// server, which binds the port on all the addresses as the listeners do (0.0.0.0), then fails to bind it with "address
+// already in use". So the port is tried the way that the server binds it, which finds out about all the sockets that
+// hold it, and on the loopback address as well, where the clients of the tests reach it.
 func freeUDPPort(t *testing.T) int {
 	t.Helper()
-	c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
+	for attempt := 0; attempt < 100; attempt++ {
+		c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := c.LocalAddr().(*net.UDPAddr).Port
+		c.Close()
+		all, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("0.0.0.0:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := net.ListenUDP("udp", all)
+		if err != nil {
+			continue
+		}
+		server.Close()
+		if lo, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); err == nil {
+			lo.Close()
+			return port
+		}
 	}
-	defer c.Close()
-	return c.LocalAddr().(*net.UDPAddr).Port
+	t.Fatal("no free UDP port")
+	return 0
 }
 
 // forget closes what the test opened on the port, and removes the listener of it.

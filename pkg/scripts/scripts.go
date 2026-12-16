@@ -18,7 +18,7 @@ package scripts
 
 import (
 	"fmt"
-	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"os"
@@ -155,7 +155,7 @@ func (sm *ScriptManager) RunScript(name string, args []string, in io.Reader, out
 func (sm *ScriptManager) DumpScripts(out io.Writer) {
 	sm.scriptsLock.RLock()
 	defer sm.scriptsLock.RUnlock()
-	util.WriteJson(out, sm.scripts)
+	payload.WriteJson(out, sm.scripts)
 }
 
 // newScriptFromText creates an in-memory script from the text.

@@ -21,6 +21,7 @@ import (
 	. "goto/pkg/constants"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"regexp"
 	"strings"
@@ -262,7 +263,7 @@ func (rf *RequestFilter) clear(w http.ResponseWriter, r *http.Request) {
 func (rf *RequestFilter) getFilteredRequestCount(w http.ResponseWriter, r *http.Request) {
 	count := rf.getFilteredCount()
 	msg := fmt.Sprintf("Request filter %s count: %d", rf.filterType, count)
-	util.WriteJsonPayload(w, map[string]interface{}{"ignoredRequests": count})
+	payload.WriteJsonPayload(w, map[string]interface{}{"ignoredRequests": count})
 	util.AddLogMessage(msg, r)
 }
 
@@ -271,7 +272,7 @@ func (rf *RequestFilter) getRequestFilterConfig(w http.ResponseWriter, r *http.R
 	util.AddLogMessage("Reporting Request Filter Config", r)
 	rf.lock.RLock()
 	defer rf.lock.RUnlock()
-	util.WriteJsonPayload(w, rf)
+	payload.WriteJsonPayload(w, rf)
 }
 
 // cloneUris returns a copy of a URI regex map.

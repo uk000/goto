@@ -21,6 +21,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -185,5 +186,5 @@ func getLogLevels(w http.ResponseWriter, r *http.Request) {
 		"request":    global.Flags.LogRequestHeaders,
 		"response":   global.Flags.LogResponseHeaders,
 	}
-	util.WriteJsonPayload(w, levels)
+	payload.WriteJsonPayload(w, levels)
 }

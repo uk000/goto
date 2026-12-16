@@ -103,8 +103,8 @@ func TestMiddlewareIsNamedAndHasRoutesAndAHandler(t *testing.T) {
 	for _, m := range requestMiddlewares {
 		filters = append(filters, m.Name)
 	}
-	if fmt.Sprint(core) != "[tracking uri]" || fmt.Sprint(filters) != "[timeout filter]" {
-		t.Errorf("core middlewares = %v, request middlewares = %v, want [tracking uri] and [timeout filter]", core, filters)
+	if fmt.Sprint(core) != "[tracking uri validation]" || fmt.Sprint(filters) != "[timeout filter]" {
+		t.Errorf("core middlewares = %v, request middlewares = %v, want [tracking uri validation] and [timeout filter]", core, filters)
 	}
 }
 

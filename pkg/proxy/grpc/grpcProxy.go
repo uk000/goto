@@ -27,6 +27,7 @@ import (
 	grpcclient "goto/pkg/rpc/grpc/client"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"reflect"
 	"sort"
@@ -318,7 +319,7 @@ func ProxyGRPCStream(ctx context.Context, port int, method *gotogrpc.GRPCService
 // createResponse builds the output message of the method from its JSON form.
 func (p *GRPCProxy) createResponse(method *gotogrpc.GRPCServiceMethod, json any) (msg proto.Message, err error) {
 	msg = dynamicpb.NewMessage(method.OutputType())
-	err = protojson.Unmarshal(util.ToJSONBytes(json), msg)
+	err = protojson.Unmarshal(payload.ToJSONBytes(json), msg)
 	return
 }
 

@@ -25,6 +25,7 @@ import (
 	"goto/pkg/transport"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"strconv"
@@ -230,7 +231,7 @@ func (result *InvocationResult) readHTTPResponsePayload() {
 				result.Errors = append(result.Errors, map[string]interface{}{"errorRead": err})
 			}
 		} else {
-			util.DiscardResponseBody(result.httpResponse)
+			payload.DiscardResponseBody(result.httpResponse)
 		}
 	}
 }

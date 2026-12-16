@@ -27,6 +27,7 @@ import (
 	"goto/pkg/transport"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"net"
@@ -365,7 +366,7 @@ func reportTimings(h http.Header, calls []*transport.CallTimings) {
 func invokeHTTP(w http.ResponseWriter, r *http.Request) {
 	rs := util.GetRequestStore(r)
 	call := &CallSpec{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, call)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r.Body, call)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		msg := fmt.Sprintf("[HTTP Client] Failed to parse call spec with error: %s", err.Error())
@@ -396,5 +397,5 @@ func invokeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	util.WriteJsonOrYAMLPayload(w, callResults, !util.IsAcceptJSON(r))
+	payload.WriteJsonOrYAMLPayload(w, callResults, !util.IsAcceptJSON(r))
 }

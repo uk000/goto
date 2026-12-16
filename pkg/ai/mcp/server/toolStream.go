@@ -18,9 +18,9 @@ package mcpserver
 
 import (
 	"fmt"
-	"goto/pkg/server/response/payload"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"

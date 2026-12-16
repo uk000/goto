@@ -29,6 +29,7 @@ import (
 	"goto/pkg/server/intercept"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 
 	"github.com/gorilla/mux"
 	"golang.org/x/net/websocket"
@@ -56,7 +57,7 @@ func setRoutes(r *mux.Router) {
 func EchoHeaders(w http.ResponseWriter, r *http.Request) {
 	metrics.UpdateRequestCount("echo")
 	util.AddLogMessage("Echoing headers", r)
-	util.WriteJsonPayload(w, map[string]interface{}{
+	payload.WriteJsonPayload(w, map[string]interface{}{
 		"RequestHeaders": r.Header,
 		"Goto-Info":      GetEchoResponseFromRS(util.GetRequestStore(r)),
 	})
@@ -128,7 +129,7 @@ func wsEchoHandler(w http.ResponseWriter, r *http.Request) {
 
 // Echo writes the echo response of the request as JSON.
 func Echo(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, GetEchoResponseForRequest(w, r))
+	payload.WriteJsonPayload(w, GetEchoResponseForRequest(w, r))
 }
 
 // GetEchoResponseForRequest builds the echo response from the request's store.

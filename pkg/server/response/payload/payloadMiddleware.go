@@ -24,6 +24,7 @@ import (
 	"goto/pkg/server/echo"
 	"goto/pkg/server/intercept"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"strconv"
@@ -117,7 +118,7 @@ func processPayload(w http.ResponseWriter, r *http.Request, rp *ResponsePayload,
 			}
 		}
 		if jsonPayload != nil {
-			if err := util.WriteJson(w, jsonPayload); err != nil {
+			if err := payloadutil.WriteJson(w, jsonPayload); err != nil {
 				msg = fmt.Sprintf("Failed to write JSON payload of length [%d] with error: %s. Will send as non-JSON.", len(payload), err.Error())
 				util.AddLogMessage(msg, r)
 			} else {
@@ -149,7 +150,7 @@ func handleURI(w http.ResponseWriter, r *http.Request) {
 			r = r.WithContext(context.WithValue(context.WithValue(r.Context(), payloadKey, payload), captureKey, captures))
 			processPayload(w, r, rp, captures)
 		} else {
-			util.WriteJsonPayload(w, echo.GetEchoResponseFromRS(util.GetRequestStore(r)))
+			payloadutil.WriteJsonPayload(w, echo.GetEchoResponseFromRS(util.GetRequestStore(r)))
 		}
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"goto/pkg/registry"
 	"goto/pkg/server/probes"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"strconv"
@@ -80,14 +81,14 @@ func registerWithRegistry(peerName string, peer *registry.Peer) bool {
 		log.Printf("Failed to register as peer to registry due to error: %s\n", err.Error())
 		return false
 	}
-	defer util.CloseResponse(resp)
+	defer payload.CloseResponse(resp)
 	if resp.StatusCode != 200 && resp.StatusCode != 202 {
 		log.Printf("Failed to register as peer to registry due to response code %d\n", resp.StatusCode)
 		return false
 	}
 	log.Printf("Registered as peer [%s] with registry [%s]\n", global.Self.Name, global.Self.RegistryURL)
 	data := &registry.PeerData{}
-	if err := util.ReadJsonPayloadFromBody(resp.Body, data); err == nil {
+	if err := payload.ReadJsonPayloadFromBody(resp.Body, data); err == nil {
 		log.Println("Read startup data from registry")
 		background.Add(1)
 		go func() {
@@ -108,7 +109,7 @@ func DeregisterPeer(peerName, peerAddress string) {
 		stopReminders()
 		url := global.Self.RegistryURL + "/registry/peers/" + peerName + "/remove/" + peerAddress
 		if resp, err := http.Post(url, "plain/text", nil); err == nil {
-			util.CloseResponse(resp)
+			payload.CloseResponse(resp)
 		} else {
 			log.Printf("Failed to deregister from registry as peer %s address %s, error: %s\n", peerName, peerAddress, err.Error())
 		}
@@ -153,7 +154,7 @@ func startRegistryReminder(peer *registry.Peer, stop <-chan struct{}) {
 		case <-ticker.C:
 			url := global.Self.RegistryURL + "/registry/peers/" + peer.Name + "/remember"
 			if resp, err := http.Post(url, constants.ContentTypeJSON, strings.NewReader(util.ToJSONText(peer))); err == nil {
-				util.CloseResponse(resp)
+				payload.CloseResponse(resp)
 				if global.Flags.EnableRegistryReminderLogs {
 					log.Printf("Sent reminder to registry at [%s] as peer %s address %s\n", global.Self.RegistryURL, peer.Name, peer.Address)
 				}

@@ -24,6 +24,7 @@ import (
 	tcpproxy "goto/pkg/proxy/tcp"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"strconv"
@@ -56,7 +57,7 @@ func processProxy(config *GotoConfig) {
 
 func sendHTTPProxy(httpProxy *httpproxy.Proxy) {
 	url := fmt.Sprintf("%s/proxy/http/responses/set", currentContext.RemoteGotoURL)
-	json := util.ToJSONBytes(httpProxy.ProxyResponses)
+	json := payload.ToJSONBytes(httpProxy.ProxyResponses)
 	if json == nil {
 		log.Printf("JSON marshalling failed for HTTP Proxy [%d] Responses.", httpProxy.Port)
 		return
@@ -80,7 +81,7 @@ func sendHTTPProxy(httpProxy *httpproxy.Proxy) {
 		}
 		target.Name = name
 		url := fmt.Sprintf("%s/proxy/http/targets/add", currentContext.RemoteGotoURL)
-		json := util.ToJSONBytes(target)
+		json := payload.ToJSONBytes(target)
 		if json == nil {
 			log.Printf("JSON marshalling failed for HTTP Proxy Target [%s] JSON: %+v", name, target)
 			return
@@ -125,7 +126,7 @@ func sendTCPUpstreams(tcpProxy *tcpproxy.TCPProxy) {
 		}
 		target.Name = name
 		url := tcpProxyURL(tcpProxy, "/upstreams/add")
-		json := util.ToJSONBytes(target)
+		json := payload.ToJSONBytes(target)
 		if json == nil {
 			log.Printf("JSON marshalling failed for TCP Proxy Target [%s] JSON: %+v", name, target)
 			return

@@ -23,6 +23,7 @@ import (
 	"goto/pkg/scripts"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"os"
@@ -433,9 +434,9 @@ func (pipe *Pipe) run(w io.Writer, yaml bool) {
 
 	if w != nil {
 		if yaml {
-			util.WriteYaml(w, out)
+			payload.WriteYaml(w, out)
 		} else {
-			util.WriteJson(w, out)
+			payload.WriteJson(w, out)
 		}
 	}
 }

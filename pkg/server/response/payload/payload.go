@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"net/url"
@@ -226,7 +227,7 @@ func (pr *PortResponsePayloads) setStreamResponsePayload(isGRPC bool, payload []
 // setDefaultResponsePayload sets the payload used when nothing more specific matches, padded or trimmed to size if given.
 func (pr *PortResponsePayloads) setDefaultResponsePayload(isGRPC bool, payload []byte, contentType string, size int, delayMin, delayMax time.Duration) error {
 	if size > 0 {
-		payload = FixPayload(payload, size)
+		payload = payloadutil.FixPayload(payload, size)
 	}
 	if rp, err := newResponsePayload(payload, false, true, contentType, "", "", "", "", nil, nil, nil, delayMin, delayMax); err == nil {
 		pr.protoPayload(isGRPC).setDefaultResponsePayload(rp)

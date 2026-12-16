@@ -46,14 +46,24 @@ func serverMode(t *testing.T) {
 	t.Cleanup(func() { listeners.ConfigureUDPServer(nil) })
 }
 
-// openUDP adds a listener of the protocol on a free port, and opens it.
+// openUDP adds a listener of the protocol on a free port, and opens it. A port can be taken by someone else between the time
+// that it is found free and the time that the listener binds it, and then the listener is not opened: another port is
+// tried, a few times, and the test finds out what is wrong with the listener if it is still not opened.
 func openUDP(t *testing.T, protocol string) int {
 	t.Helper()
-	port := freeUDPPort(t)
-	forget(t, port)
-	err, msg := listeners.AddOrUpdateListener(&listeners.Listener{Port: port, Protocol: protocol, Open: true})
-	if err != nil {
-		t.Fatalf("cannot add the %s listener: %v %s", protocol, err, msg)
+	const attempts = 5
+	port := 0
+	for attempt := 1; attempt <= attempts; attempt++ {
+		port = freeUDPPort(t)
+		forget(t, port)
+		err, msg := listeners.AddOrUpdateListener(&listeners.Listener{Port: port, Protocol: protocol, Open: true})
+		if err != nil {
+			t.Fatalf("cannot add the %s listener: %v %s", protocol, err, msg)
+		}
+		if listeners.GetListenerForPort(port) != nil {
+			break
+		}
+		t.Logf("the %s listener could not be opened on port %d (attempt %d of %d): %s", protocol, port, attempt, attempts, msg)
 	}
 	return port
 }

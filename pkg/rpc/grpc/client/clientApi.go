@@ -22,6 +22,7 @@ import (
 	"goto/pkg/server/intercept"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"sync"
 	"time"
@@ -56,7 +57,7 @@ func setRoutesWithRouter(r *mux.Router) {
 // call invokes a gRPC method as described by the JSON or YAML GRPCCall in the request body.
 func call(w http.ResponseWriter, r *http.Request) {
 	call := &GRPCCall{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, &call)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r.Body, &call)
 	if err != nil {
 		util.SendBadRequest(w, r, "Failed to parse payload with error [%s]", err.Error())
 		return
@@ -209,6 +210,6 @@ func doCall(call *GRPCCall, r *http.Request, w http.ResponseWriter) {
 		}
 	}
 	w.WriteHeader(http.StatusOK)
-	util.WriteJson(w, output)
+	payload.WriteJson(w, output)
 	util.AddLogMessage(fmt.Sprintf("Invoked Service [%s] Method [%s]", call.Service, call.Method), r)
 }

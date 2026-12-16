@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"os"
 	"strings"
@@ -118,13 +119,13 @@ func removeJob(w http.ResponseWriter, r *http.Request) {
 // getJobs reports all the jobs as JSON.
 func getJobs(w http.ResponseWriter, r *http.Request) {
 	util.AddLogMessage("Reporting jobs", r)
-	util.WriteJsonPayload(w, Manager.getJobs())
+	payloadutil.WriteJsonPayload(w, Manager.getJobs())
 }
 
 // getScripts reports all the stored job scripts as JSON.
 func getScripts(w http.ResponseWriter, r *http.Request) {
 	util.AddLogMessage("Reporting job scripts ", r)
-	util.WriteJsonPayload(w, Manager.getScripts())
+	payloadutil.WriteJsonPayload(w, Manager.getScripts())
 }
 
 // runJobs starts the named jobs, or all jobs when none are named.
@@ -182,10 +183,10 @@ func getJobResults(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	if job, present := util.GetStringParam(r, "job"); present {
 		msg = fmt.Sprintf("Results reported for job: %s", job)
-		util.WriteJsonPayload(w, Manager.getJobResults(job))
+		payloadutil.WriteJsonPayload(w, Manager.getJobResults(job))
 	} else {
 		msg = "Results reported for all jobs"
-		util.WriteJsonPayload(w, Manager.getAllJobsResults())
+		payloadutil.WriteJsonPayload(w, Manager.getAllJobsResults())
 	}
 	util.AddLogMessage(msg, r)
 }

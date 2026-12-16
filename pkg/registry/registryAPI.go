@@ -26,6 +26,7 @@ import (
 	"goto/pkg/registry/locker"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"strings"
@@ -192,7 +193,7 @@ func checkPeerHealth(w http.ResponseWriter, r *http.Request) {
 	peerName := util.GetStringParamValue(r, "peer")
 	address := util.GetStringParamValue(r, "address")
 	result := registry.checkPeerHealth(peerName, address)
-	util.WriteJsonPayload(w, result)
+	payloadutil.WriteJsonPayload(w, result)
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage(util.ToJSONText(result), r)
 	}
@@ -201,7 +202,7 @@ func checkPeerHealth(w http.ResponseWriter, r *http.Request) {
 // cleanupUnhealthyPeers removes the pods of a peer (or all peers) that fail the health check.
 func cleanupUnhealthyPeers(w http.ResponseWriter, r *http.Request) {
 	result := registry.cleanupUnhealthyPeers(util.GetStringParamValue(r, "peer"))
-	util.WriteJsonPayload(w, result)
+	payloadutil.WriteJsonPayload(w, result)
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage(util.ToJSONText(result), r)
 	}
@@ -211,7 +212,7 @@ func cleanupUnhealthyPeers(w http.ResponseWriter, r *http.Request) {
 func getPeers(w http.ResponseWriter, r *http.Request) {
 	registry.peersLock.RLock()
 	defer registry.peersLock.RUnlock()
-	util.WriteJsonPayload(w, registry.peers)
+	payloadutil.WriteJsonPayload(w, registry.peers)
 }
 
 // checkBadPods responds with 424 if, for any targeted peer, the operation did not succeed on any of its pods.
@@ -312,7 +313,7 @@ func getPeerTargets(w http.ResponseWriter, r *http.Request) {
 		// The targets are encoded while the peers lock is held, since the maps are updated under that lock
 		if payload, found := registry.encodeUnderPeersLock(func() any { return registry.peerTargets[peerName] }); found {
 			msg = fmt.Sprintf("Registry: Reporting peer targets for peer: %s", peerName)
-			util.WriteStringJsonPayload(w, payload)
+			payloadutil.WriteStringJsonPayload(w, payload)
 		} else {
 			w.WriteHeader(http.StatusNoContent)
 			msg = fmt.Sprintf("Peer not found: %s\n", peerName)
@@ -321,7 +322,7 @@ func getPeerTargets(w http.ResponseWriter, r *http.Request) {
 	} else {
 		msg = "Reporting all peer targets"
 		payload, _ := registry.encodeUnderPeersLock(func() any { return registry.peerTargets })
-		util.WriteStringJsonPayload(w, payload)
+		payloadutil.WriteStringJsonPayload(w, payload)
 	}
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage(msg, r)
@@ -452,7 +453,7 @@ func getPeerJobs(w http.ResponseWriter, r *http.Request) {
 		// The jobs are encoded while the peers lock is held, since the maps are updated under that lock
 		if payload, found := registry.encodeUnderPeersLock(func() any { return registry.peerJobs[peerName] }); found {
 			msg = fmt.Sprintf("Reporting peer jobs for peer: %s", peerName)
-			util.WriteStringJsonPayload(w, payload)
+			payloadutil.WriteStringJsonPayload(w, payload)
 		} else {
 			w.WriteHeader(http.StatusNoContent)
 			msg = fmt.Sprintf("No jobs for peer %s\n", peerName)
@@ -461,7 +462,7 @@ func getPeerJobs(w http.ResponseWriter, r *http.Request) {
 	} else {
 		msg = "Reporting all peer jobs"
 		payload, _ := registry.encodeUnderPeersLock(func() any { return registry.peerJobs })
-		util.WriteStringJsonPayload(w, payload)
+		payloadutil.WriteStringJsonPayload(w, payload)
 	}
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage(msg, r)
@@ -703,7 +704,7 @@ func getPeersAPIs(w http.ResponseWriter, r *http.Request) {
 			peersAPIs[peer][pod.Name] = apis
 		}
 	}
-	util.WriteJsonPayload(w, peersAPIs)
+	payloadutil.WriteJsonPayload(w, peersAPIs)
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage("Reported useful peer APIs.", r)
 	}
@@ -722,7 +723,7 @@ func callPeer(w http.ResponseWriter, r *http.Request) {
 		body := util.ReadBytes(r.Body)
 		msg = fmt.Sprintf("Calling peers with URI [%s] Method [%s] Headers [%+v] Body [%s]", uri, r.Method, r.Header, body)
 		result := registry.callPeer(peerName, uri, r.Method, r.Header, body)
-		util.WriteJsonPayload(w, result)
+		payloadutil.WriteJsonPayload(w, result)
 	}
 	if global.Flags.EnableRegistryLogs {
 		util.AddLogMessage(msg, r)
@@ -807,7 +808,7 @@ func dumpRegistry(w http.ResponseWriter, r *http.Request) {
 // loadRegistryDump loads a registry dump, replacing the registry data only if every section of the dump parses.
 func loadRegistryDump(w http.ResponseWriter, r *http.Request) {
 	dump := map[string]json.RawMessage{}
-	if err := util.ReadJsonPayload(r, &dump); err != nil {
+	if err := payloadutil.ReadJsonPayload(r, &dump); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(w, "failed to load data with error: %s\n", err.Error())
 		return

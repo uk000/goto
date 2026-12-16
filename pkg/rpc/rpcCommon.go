@@ -21,6 +21,7 @@ import (
 	"goto/pkg/constants"
 	"goto/pkg/server/response/payload"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"reflect"
 	"strings"
@@ -176,7 +177,7 @@ func SetServicePayloadTransform(w http.ResponseWriter, r *http.Request, reg RPCS
 			contentType = constants.ContentTypeJSON
 		}
 		var transforms []*util.Transform
-		if err := util.ReadJsonPayload(r, &transforms); err == nil {
+		if err := payloadutil.ReadJsonPayload(r, &transforms); err == nil {
 			if transforms != nil {
 				methodURI := method.GetURI()
 				port := util.GetRequestOrListenerPortNum(r)

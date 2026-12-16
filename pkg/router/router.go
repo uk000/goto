@@ -29,6 +29,7 @@ import (
 	"goto/pkg/server/response"
 	"goto/pkg/transport"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"net/http"
@@ -401,7 +402,7 @@ func (pr *PortRouter) Intercept(resp *http.Response) error {
 					},
 				},
 			}
-			data := util.ToJSONBytes(hops)
+			data := payload.ToJSONBytes(hops)
 			resp.ContentLength = int64(len(data))
 			resp.Header.Set("Content-Length", fmt.Sprint(len(data)))
 			resp.Body = io.NopCloser(bytes.NewReader(data))

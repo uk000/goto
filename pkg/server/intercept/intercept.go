@@ -21,6 +21,7 @@ import (
 	"fmt"
 	. "goto/pkg/constants"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"net"
@@ -421,7 +422,7 @@ func IntereceptMiddleware(pre, post http.Handler) func(http.Handler) http.Handle
 			if irw != nil {
 				irw.Proceed()
 			}
-			util.DiscardRequestBody(r)
+			payload.DiscardRequestBody(r)
 		})
 	}
 }

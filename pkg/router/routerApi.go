@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -43,7 +44,7 @@ func setRoutes(r *mux.Router) {
 // addRoute parses a route from the payload and, if valid, adds it to the router of its source port.
 func addRoute(w http.ResponseWriter, r *http.Request) {
 	route := &Route{}
-	err := util.ReadJsonPayload(r, route)
+	err := payload.ReadJsonPayload(r, route)
 	msg := ""
 	if err != nil {
 		msg = fmt.Sprintf("Failed to parse routing payload with error [%s]", err.Error())
@@ -86,6 +87,6 @@ func getRoutes(w http.ResponseWriter, r *http.Request) {
 		data = GetPortRouter(port)
 		msg = fmt.Sprintf("Routes reported for port [%d]", port)
 	}
-	util.WriteJsonPayload(w, data)
+	payload.WriteJsonPayload(w, data)
 	util.AddLogMessage(msg, r)
 }

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -55,7 +56,7 @@ func setRoutes(r *mux.Router) {
 
 // getPipelines reports all pipes as JSON.
 func getPipelines(w http.ResponseWriter, r *http.Request) {
-	util.WriteStringJsonPayload(w, Manager.DumpPipes())
+	payload.WriteStringJsonPayload(w, Manager.DumpPipes())
 }
 
 // createPipeline creates an empty pipe from the name in the URL, or adds a full pipe parsed from the request body.
@@ -108,7 +109,7 @@ func addSource(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	pipe := util.GetStringParamValue(r, "pipe")
 	source := &PipelineSource{}
-	if err := util.ReadJsonPayload(r, &source); err == nil {
+	if err := payload.ReadJsonPayload(r, &source); err == nil {
 		if err := Manager.AddSource(pipe, source); err == nil {
 			msg = fmt.Sprintf("Added Source [%s] with Resource Spec [%s] to Pipe [%s]", source.Name, source.Spec, pipe)
 		} else {

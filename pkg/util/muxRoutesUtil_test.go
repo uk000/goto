@@ -213,26 +213,3 @@ func TestToJSONText_HandlesAnyKindOfValue(t *testing.T) {
 		})
 	}
 }
-
-func TestWriteJsonPayload_HandlesAnyKindOfValue(t *testing.T) {
-	var nilMap map[string]string
-	tests := []struct {
-		name string
-		in   interface{}
-		want string
-	}{
-		{"nil", nil, "\n"},
-		{"nil map", nilMap, "\n"},
-		{"string", "zz", "zz\n"},
-		{"empty map", map[string]string{}, "{}\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			WriteJsonPayload(rec, tt.in)
-			if rec.Body.String() != tt.want {
-				t.Errorf("WriteJsonPayload(%v) = %q, want %q", tt.in, rec.Body.String(), tt.want)
-			}
-		})
-	}
-}

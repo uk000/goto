@@ -36,8 +36,8 @@ import (
 	"goto/pkg/rpc/grpc/extauthz"
 	"goto/pkg/rpc/grpc/pb"
 	"goto/pkg/server/listeners"
-	gotostatus "goto/pkg/server/response/status"
 	"goto/pkg/util"
+	gotostatus "goto/pkg/util/status"
 
 	"github.com/gorilla/mux"
 	"google.golang.org/grpc"

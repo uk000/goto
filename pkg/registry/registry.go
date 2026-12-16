@@ -25,6 +25,7 @@ import (
 	"goto/pkg/job"
 	"goto/pkg/registry/locker"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net"
 	"net/http"
@@ -971,7 +972,7 @@ func (registry *Registry) preparePeerStartupData(peer *Peer, peerData *PeerData)
 func (registry *Registry) clonePeersFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/peers"); err == nil {
 		peers := map[string]*Peers{}
-		if err := util.ReadJsonPayloadFromBody(resp.Body, &peers); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, &peers); err == nil {
 			peers = normalizePeers(peers, true)
 			registry.peersLock.Lock()
 			registry.peers = peers
@@ -989,7 +990,7 @@ func (registry *Registry) clonePeersFrom(registryURL string) error {
 func (registry *Registry) cloneLockersFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/lockers?data=y&peers=y&level=0"); err == nil {
 		lockers := map[string]*locker.CombiLocker{}
-		if err := util.ReadJsonPayloadFromBody(resp.Body, &lockers); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, &lockers); err == nil {
 			registry.lockersLock.Lock()
 			registry.labeledLockers.ReplaceLockers(lockers)
 			registry.lockersLock.Unlock()
@@ -1006,7 +1007,7 @@ func (registry *Registry) cloneLockersFrom(registryURL string) error {
 func (registry *Registry) clonePeersTargetsFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/peers/targets"); err == nil {
 		peerTargets := map[string]PeerTargets{}
-		if err := util.ReadJsonPayloadFromBody(resp.Body, &peerTargets); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, &peerTargets); err == nil {
 			peerTargets = normalizePeerTargets(peerTargets)
 			registry.peersLock.Lock()
 			registry.peerTargets = peerTargets
@@ -1068,7 +1069,7 @@ func fillJobNames(peerJobs map[string]PeerJobs) {
 func (registry *Registry) clonePeersJobsFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/peers/jobs"); err == nil {
 		peerJobs := map[string]PeerJobs{}
-		if err := util.ReadJsonPayloadFromBody(resp.Body, &peerJobs); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, &peerJobs); err == nil {
 			peerJobs = normalizePeerJobs(peerJobs)
 			registry.peersLock.Lock()
 			registry.peerJobs = peerJobs
@@ -1086,7 +1087,7 @@ func (registry *Registry) clonePeersJobsFrom(registryURL string) error {
 func (registry *Registry) clonePeersTrackingHeadersFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/peers/track/headers"); err == nil {
 		peerTrackingHeaders := ""
-		if err := util.ReadJsonPayloadFromBody(resp.Body, &peerTrackingHeaders); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, &peerTrackingHeaders); err == nil {
 			registry.peersLock.Lock()
 			registry.peerTrackingHeaders = peerTrackingHeaders
 			registry.trackingHeaders, registry.crossTrackingHeaders = util.ParseTrackingHeaders(peerTrackingHeaders)
@@ -1104,7 +1105,7 @@ func (registry *Registry) clonePeersTrackingHeadersFrom(registryURL string) erro
 func (registry *Registry) clonePeersProbesFrom(registryURL string) error {
 	if resp, err := http.Get(registryURL + "/registry/peers/probes"); err == nil {
 		peerProbes := &PeerProbes{}
-		if err := util.ReadJsonPayloadFromBody(resp.Body, peerProbes); err == nil {
+		if err := payload.ReadJsonPayloadFromBody(resp.Body, peerProbes); err == nil {
 			registry.peersLock.Lock()
 			registry.peerProbes = peerProbes
 			registry.peersLock.Unlock()

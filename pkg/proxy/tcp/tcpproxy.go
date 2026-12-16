@@ -23,7 +23,7 @@ import (
 	"goto/pkg/global"
 	gototls "goto/pkg/tls"
 	"goto/pkg/types"
-	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"log"
 	"net"
@@ -192,7 +192,7 @@ func parseUpstreams(r io.Reader) (upstreams map[string]*TCPUpstream, err error) 
 		}
 	}()
 	upstreams = map[string]*TCPUpstream{}
-	if err = util.ReadJsonPayloadFromBody(r, &upstreams); err != nil {
+	if err = payload.ReadJsonPayloadFromBody(r, &upstreams); err != nil {
 		return nil, err
 	}
 	if err = ValidateUpstreams(upstreams); err != nil {

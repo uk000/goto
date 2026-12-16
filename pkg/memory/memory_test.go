@@ -628,3 +628,40 @@ func TestMemoryConcurrently(t *testing.T) {
 		t.Error("extractions were added, so the manager must report matches")
 	}
 }
+
+func TestManagerClearRemovesTheContextsAndKeepsTheExtractors(t *testing.T) {
+	m := newManager(t)
+	m.AddHeaderMatch("key1", "X-Name")
+	m.AddContextMatch("key1", "X-Ctx")
+	m.GetOrAddContext("c1").Add("k", "v")
+	old := m.AddContext("c2")
+	within(t, "Clear", m.Clear)
+	if got := m.GetContexts(); len(got) != 0 {
+		t.Errorf("contexts = %v, want none", got)
+	}
+	if !m.HasAnyMatches() || m.getExtractor("key1") == nil {
+		t.Error("the extractors must be kept")
+	}
+	// a context that is added after the clear is a new one, and what was held of the old one is not changed by it
+	old.Add("late", "write")
+	if m.GetOrAddContext("c2") == old || m.GetOrAddContext("c2").Get("late") != "" {
+		t.Error("a context that is added after the clear must not be the one that was cleared")
+	}
+	// a clear of a manager with nothing in it, and a clear that goes on while contexts are added
+	m.Clear()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				m.GetOrAddContext(fmt.Sprintf("c%d", j%5)).Add("k", "v")
+				if j%10 == 0 {
+					m.Clear()
+				}
+				m.GetContexts()
+			}
+		}(i)
+	}
+	within(t, "concurrent Clear", wg.Wait)
+}

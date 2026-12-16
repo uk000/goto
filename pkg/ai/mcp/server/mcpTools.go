@@ -25,6 +25,7 @@ import (
 	"goto/pkg/transport"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"goto/pkg/util/timeline"
 	"net/http"
 	"reflect"
@@ -106,7 +107,7 @@ func NewMCPTool(name, desc string) *MCPTool {
 // ParseTools parses a JSON or YAML list of tools, and validates each of them.
 func ParseTools(b []byte) (tools []*MCPTool, err error) {
 	tools = []*MCPTool{}
-	if err = util.ReadJsonOrYamlPayloadFromBytes(b, &tools); err != nil {
+	if err = payload.ReadJsonOrYamlPayloadFromBytes(b, &tools); err != nil {
 		return
 	}
 	for _, tool := range tools {

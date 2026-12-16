@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"goto/pkg/ai/a2a/model"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 )
@@ -57,7 +58,7 @@ func sendAgents(a2a *A2A) {
 		for _, agent := range pa.Agents {
 			agentPayload = append(agentPayload, agent)
 		}
-		json := util.ToJSONBytes(agentPayload)
+		json := payload.ToJSONBytes(agentPayload)
 		if json == nil {
 			log.Printf("JSON marshalling error. Agents JSON: %+v", agentPayload)
 			return

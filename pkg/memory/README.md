@@ -1,10 +1,11 @@
 # Memory
 
-`Memory` lets a `goto` port remember values it saw in the requests it served, and lets you read them back through an API. Values are kept in named **contexts** (a context is a map of text keys to text values, kept in the process memory of `goto`, per port). A context can be filled in two ways:
+`Memory` lets a `goto` port remember values it saw in the requests it served, and lets you read them back through an API. Values are kept in named **contexts** (a context is a map of text keys to text values, kept in the process memory of `goto`, per port). A context can be filled in three ways:
 - by calling an API that stores a key and a value in it, or
+- by a [request validation](../server/request/README.md#request-validation) that captures values of the requests that it matches, into a new context for each of them (named by a number and the time), which also keeps the payload of a request that is not valid, and the reason why it is not (the keys `invalid.payload`, `invalid.reason`, `invalid.failures`, `invalid.request` and `invalid.validation`), or
 - by **extraction**: you describe what to pick out of the requests (headers, query params, body text matched by a regex, body JSON fields), and a request that carries a context header has those values stored in the context that is named by the header value.
 
-This is not a memory allocator or a cache: there are no APIs to allocate, free, clear or limit memory, and the contexts are never expired or bounded in size (see the notes at the end). A context is reset only by `POST /memory/contexts/add/{context}`.
+This is not a memory allocator or a cache: there are no APIs to allocate or limit memory, and the contexts are never expired or bounded in size (see the notes at the end). A context is reset by `POST /memory/contexts/add/{context}`, and all the contexts of the port are removed by `POST /memory/contexts/clear`.
 
 ###### <small>* These APIs can be invoked with prefix `/port={port}/...` to configure/read the memory of one port via another. Each port has its own memory.</small>
 
@@ -28,6 +29,7 @@ How a request is processed:
 |METHOD|URI|Description|
 |---|---|---|
 | POST | /memory/contexts/add/`{context}` | Create the context. If it exists, its items are discarded (reset). |
+| POST | /memory/contexts/clear | Remove all the contexts of the port, with the items that they have. The extractors (what is configured to be extracted) are kept. Answers `Cleared memory of port [{port}]`, also when there was nothing in it. |
 | POST | /memory/context/`{context}`/add/`{key}`=`{value}` | Store the key and value in the context (created if needed). Both must be non-empty and must not have a `/` in them (the URI does not match otherwise: 404). The split is at the last `=`, so `add/k=v=w` stores key `k=v` with value `w`. |
 | POST | /memory/context/`{ctxkey}`/from/header/`{header}` | Set the context header of the extractor `ctxkey`. |
 | POST | /memory/context/`{ctxkey}`/from/uri?`uri={uri}` | Registered, but not usable: it always answers 400 `Missing header key` (see notes). |
@@ -64,7 +66,7 @@ An empty array `[]` is accepted and clears the transforms of the extractor.
 
 |Field|Type|Description|
 |---|---|---|
-| `context` | string | Always empty in the current code. Use the key of the map in `/memory/contexts/memory`. |
+| `context` | string | The name of the context, which is the key of the map in `/memory/contexts/memory`. |
 | `items` | map of string to string | The values that were stored |
 
 `GET /memory/context/{ctxkey}` (and every entry of `/memory/contexts`) is an extractor:
@@ -105,7 +107,7 @@ Stored [note: a b] into Context [session1] in memory of port [8080]
 
 curl -s localhost:8080/memory/context/session1/memory
 {
-  "context": "",
+  "context": "session1",
   "items": {
     "color": "blue",
     "note": "a b"
@@ -114,6 +116,12 @@ curl -s localhost:8080/memory/context/session1/memory
 
 curl -s localhost:8080/memory/context/session1/memory/get/color
 blue
+
+curl -X POST localhost:8080/memory/contexts/clear
+Cleared memory of port [8080]
+
+curl -s localhost:8080/memory/context/session1/memory/get/color
+
 ```
 A value with a `/` in it can't be stored through `add/{key}={value}`: the route does not match (404), and the body is not used as the value, because the route needs a non-empty value in the URI.
 
@@ -146,7 +154,7 @@ curl -s localhost:8080/memory/contexts/memory
     "items": {}
   },
   "user1": {
-    "context": "",
+    "context": "user1",
     "items": {
       "X-User": "bob",
       "id": "7",
@@ -189,5 +197,6 @@ Another port: `curl localhost:8080/port=8081/memory/contexts/memory` reads the m
 - A transform without a `payload` template did not add a new target field to the request body in my test (a `fullname` target was not found by a JSON path afterwards); use a `payload` template as in the example.
 - `/memory/context/{ctxkey}/from/uri?uri=...` is registered but the handler only looks for a `{header}` value, so it always answers `400 Missing header key`. There is no URI-based context match.
 - `jsonpath` expressions use the Kubernetes JSONPath syntax (`{.user.name}`, `{.list[1]}`). Several paths in one call are separated with commas, so a path that has a comma in it can't be given that way. A `=` in a path splits it as `key=path`.
-- There are no limits: an unknown context name in the context header creates a new context for every distinct value, a read of an unknown context creates it, and the body of every extracted request is read in full. Memory grows until the process is restarted (bug INF-07).
+- There are no limits: an unknown context name in the context header creates a new context for every distinct value, a read of an unknown context creates it, and the body of every extracted request is read in full. Memory grows until it is cleared with `POST /memory/contexts/clear`, or the process is restarted (bug INF-07).
 - The extraction picks the first extractor whose context header is present; when several extractors are configured with different context headers and a request carries more than one of them, which one applies is not defined.
+- A request validation adds a context for each request that it captures from, and for each request that it finds not valid, which has the body of the request (up to 64 KB), as it was received. Such bodies can have sensitive data, and the contexts stay until the memory is cleared (`POST /memory/contexts/clear`) or goto is restarted.

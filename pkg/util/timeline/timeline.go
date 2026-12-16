@@ -23,6 +23,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 	"sync"
@@ -142,7 +143,7 @@ func NewTimeline(port int, label string, metadata map[string]any, inboundArgs *a
 // LoadTimeline rebuilds a timeline from its JSON-like map form.
 func LoadTimeline(data map[string]any) (t *Timeline, e error) {
 	t = &Timeline{}
-	e = json.Unmarshal(util.ToJSONBytes(data), t)
+	e = json.Unmarshal(payload.ToJSONBytes(data), t)
 	return
 }
 
@@ -193,7 +194,7 @@ func CheckAndGetClientInfo(data any) (*GotoClientInfo, bool) {
 	} else if m, ok := data.(map[string]any); ok {
 		if m["ClientInfo"] != nil {
 			c := &GotoClientInfo{}
-			if err := json.Unmarshal(util.ToJSONBytes(m), c); err == nil {
+			if err := json.Unmarshal(payload.ToJSONBytes(m), c); err == nil {
 				return c, true
 			}
 		}
@@ -229,7 +230,7 @@ func CheckAndGetServerInfo(data any) (*GotoServerInfo, bool) {
 			return s, true
 		} else if m, ok := data.(map[string]any); ok {
 			if m["ServerInfo"] != nil {
-				if err := json.Unmarshal(util.ToJSONBytes(m), s); err == nil {
+				if err := json.Unmarshal(payload.ToJSONBytes(m), s); err == nil {
 					return s, true
 				}
 			}

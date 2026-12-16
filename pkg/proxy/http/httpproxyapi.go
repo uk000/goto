@@ -24,6 +24,7 @@ import (
 
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 
 	"github.com/gorilla/mux"
 )
@@ -73,7 +74,7 @@ func setProxyResponses(w http.ResponseWriter, r *http.Request) {
 	proxyResponses := []*ProxyResponse{}
 	port := util.GetRequestOrListenerPortNum(r)
 	msg := ""
-	if err := util.ReadJsonPayload(r, &proxyResponses); err != nil {
+	if err := payload.ReadJsonPayload(r, &proxyResponses); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		msg = fmt.Sprintf("Proxy [%d] failed to parse responses: %s", port, err.Error())
 	} else {
@@ -88,7 +89,7 @@ func setProxyResponses(w http.ResponseWriter, r *http.Request) {
 func getProxyResponses(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	proxy := GetPortProxy(port)
-	util.WriteJsonPayload(w, proxy.getProxyResponses())
+	payload.WriteJsonPayload(w, proxy.getProxyResponses())
 	util.AddLogMessage("Reported proxy responses", r)
 }
 
@@ -110,7 +111,7 @@ func addHTTPTarget(w http.ResponseWriter, r *http.Request) {
 			msg = fmt.Sprintf("Failed to process target with error: %s", err.Error())
 			fmt.Fprintln(w, msg)
 		} else {
-			util.WriteJsonOrYAMLPayload(w, target, true)
+			payload.WriteJsonOrYAMLPayload(w, target, true)
 			msg = fmt.Sprintf("Proxy [%d] added target [%s]", port, target.Name)
 		}
 	}
@@ -222,7 +223,7 @@ func getProxy(w http.ResponseWriter, r *http.Request) {
 		result["port"] = port
 		result["http"] = proxy
 	}
-	util.WriteJsonPayload(w, result)
+	payload.WriteJsonPayload(w, result)
 	util.AddLogMessage("Reported proxy targets", r)
 }
 
@@ -240,7 +241,7 @@ func getProxyTargets(w http.ResponseWriter, r *http.Request) {
 		result["port"] = port
 		result["http"] = proxy.getTargets()
 	}
-	util.WriteJsonPayload(w, result)
+	payload.WriteJsonPayload(w, result)
 	util.AddLogMessage("Reported proxy targets", r)
 }
 

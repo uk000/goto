@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-package util
+package payload
 
 import (
 	"encoding/json"
 	"fmt"
 	"goto/pkg/constants"
+	"goto/pkg/types"
+	"goto/pkg/util"
 	"io"
 	"net/http"
 
@@ -95,7 +97,7 @@ func WriteStringJsonPayload(w http.ResponseWriter, json string) {
 func WriteJson(w io.Writer, j interface{}) error {
 	if s, ok := j.(string); ok {
 		fmt.Fprintln(w, s)
-	} else if IsNil(j) {
+	} else if util.IsNil(j) {
 		fmt.Fprintln(w, "")
 	} else {
 		if bytes, err := json.MarshalIndent(j, "", "  "); err == nil {
@@ -125,7 +127,7 @@ func WriteYaml(w io.Writer, t interface{}) error {
 // ToYaml marshals t to YAML text, returning an empty string for nil or on error.
 func ToYaml(t interface{}) string {
 	data := ""
-	if !IsNil(t) {
+	if !util.IsNil(t) {
 		if b, err := yaml.Marshal(t); err == nil {
 			data = string(b)
 		} else {
@@ -171,15 +173,15 @@ func CloseResponse(r *http.Response) {
 }
 
 // TransformPayload applies the transforms to a JSON or YAML source payload and returns the first resulting payload, or the source payload unchanged if it can't be parsed or no transform produces output.
-func TransformPayload(sourcePayload string, transforms []*Transform, isYaml bool) string {
-	var sourceJSON JSON
+func TransformPayload(sourcePayload string, transforms []*util.Transform, isYaml bool) string {
+	var sourceJSON util.JSON
 	var ok bool
 	isYAML := false
 	if isYaml {
-		sourceJSON, ok = JSONFromYAML(sourcePayload)
+		sourceJSON, ok = util.JSONFromYAML(sourcePayload)
 		isYAML = true
 	} else {
-		sourceJSON, ok = JSONFromJSONText(sourcePayload)
+		sourceJSON, ok = util.JSONFromJSONText(sourcePayload)
 	}
 	// A payload that isn't JSON (or YAML), or has nothing in it to read values from, is served as it is.
 	if !ok || sourceJSON.IsEmpty() {
@@ -187,11 +189,11 @@ func TransformPayload(sourcePayload string, transforms []*Transform, isYaml bool
 	}
 	targetPayload := ""
 	for _, t := range transforms {
-		var targetJSON JSON
+		var targetJSON util.JSON
 		if t.Payload != nil {
 			// Applying the mappings changes the template, which is the same one for every request, so they are applied
 			// to a copy of it that has nothing shared with it.
-			targetJSON = JSONFromJSON(Clone(t.Payload))
+			targetJSON = util.JSONFromJSON(util.Clone(t.Payload))
 		} else {
 			targetJSON = sourceJSON
 		}
@@ -213,4 +215,22 @@ func TransformPayload(sourcePayload string, transforms []*Transform, isYaml bool
 		targetPayload = sourcePayload
 	}
 	return targetPayload
+}
+
+// FixPayload makes the payload as long as the given size, by trimming it, or by appending random characters to it. An
+// empty payload is replaced with a random one. A size that is not positive leaves the payload as it is.
+func FixPayload(payload []byte, size int) []byte {
+	if size <= 0 {
+		return payload
+	}
+	if len(payload) == 0 {
+		payload = types.GenerateRandomPayload(size)
+	} else if len(payload) > size {
+		payload = payload[:size]
+	} else if len(payload) < size {
+		fixed := make([]byte, 0, size)
+		fixed = append(fixed, payload...)
+		payload = append(fixed, types.GenerateRandomPayload(size-len(payload))...)
+	}
+	return payload
 }

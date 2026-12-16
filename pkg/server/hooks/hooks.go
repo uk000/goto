@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"reflect"
@@ -123,7 +124,7 @@ func setRoutes(r *mux.Router) {
 func getHooks(w http.ResponseWriter, r *http.Request) {
 	lock.RLock()
 	defer lock.RUnlock()
-	util.WriteYaml(w, portHooks)
+	payload.WriteYaml(w, portHooks)
 }
 
 // newHooks creates the hooks of a port and starts the goroutines that monitor its gRPC client streams, server streams and server headers.

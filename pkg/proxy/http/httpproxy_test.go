@@ -33,8 +33,8 @@ import (
 	"goto/pkg/constants"
 	"goto/pkg/global"
 	"goto/pkg/server/middleware"
-	"goto/pkg/server/response/status"
 	"goto/pkg/util"
+	"goto/pkg/util/status"
 
 	"github.com/gorilla/mux"
 )

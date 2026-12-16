@@ -98,6 +98,7 @@ func configureHTTPRouter() {
 
 	RootRouter = util.CreateRouters(coreRouter)
 	middleware.LinkCore(RootRouter)
+	middleware.UseMatchRouterCore(util.MatchRouter)
 
 	interceptedChainRouter := RootRouter.PathPrefix("").Subrouter()
 	interceptedChainRouter.Use(intercept.IntereceptMiddleware(preIntercept(), postIntercept()))

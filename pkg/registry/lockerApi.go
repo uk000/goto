@@ -22,6 +22,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/registry/locker"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"regexp"
 	"strings"
@@ -181,7 +182,7 @@ func closeOrClearLabeledLocker(w http.ResponseWriter, r *http.Request) {
 		ll.Init()
 		result := clearPeersResults(registry.loadAllPeerPods(), r)
 		w.WriteHeader(http.StatusOK)
-		util.WriteJsonPayload(w, result)
+		payload.WriteJsonPayload(w, result)
 	}
 	if global.Flags.EnableRegistryLockerLogs {
 		util.AddLogMessage(msg, r)
@@ -222,7 +223,7 @@ func getLabeledLocker(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(constants.HeaderContentType, constants.ContentTypeMarkdown)
 			fmt.Fprint(w, renderLockersMarkdown(locker))
 		} else {
-			util.WriteJsonPayload(w, locker)
+			payload.WriteJsonPayload(w, locker)
 		}
 	}
 	if global.Flags.EnableRegistryLockerLogs {
@@ -260,7 +261,7 @@ func getDataLockers(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeMarkdown)
 		fmt.Fprint(w, renderLockersMarkdown(output))
 	} else {
-		util.WriteJsonPayload(w, output)
+		payload.WriteJsonPayload(w, output)
 	}
 	if global.Flags.EnableRegistryLockerLogs {
 		util.AddLogMessage(msg, r)
@@ -288,7 +289,7 @@ func getAllLockers(w http.ResponseWriter, r *http.Request) {
 	for k, v := range cl {
 		data[k] = v
 	}
-	util.WriteJsonPayload(w, data)
+	payload.WriteJsonPayload(w, data)
 	if global.Flags.EnableRegistryLockerLogs {
 		util.AddLogMessage(msg, r)
 	}
@@ -299,7 +300,7 @@ func getLockerLabels(w http.ResponseWriter, r *http.Request) {
 	registry.lockersLock.RLock()
 	labeledLockers := registry.labeledLockers
 	registry.lockersLock.RUnlock()
-	util.WriteJsonPayload(w, labeledLockers.GetLockerLabels())
+	payload.WriteJsonPayload(w, labeledLockers.GetLockerLabels())
 	if global.Flags.EnableRegistryLockerLogs {
 		util.AddLogMessage("Locker labels reported", r)
 	}
@@ -312,7 +313,7 @@ func getDataLockerPaths(w http.ResponseWriter, r *http.Request) {
 	registry.lockersLock.RLock()
 	labeledLockers := registry.labeledLockers
 	registry.lockersLock.RUnlock()
-	util.WriteJsonPayload(w, labeledLockers.GetDataLockerPaths(label, paths))
+	payload.WriteJsonPayload(w, labeledLockers.GetDataLockerPaths(label, paths))
 	if global.Flags.EnableRegistryLockerLogs {
 		util.AddLogMessage("Data Locker paths reported", r)
 	}
@@ -332,7 +333,7 @@ func searchInDataLockers(w http.ResponseWriter, r *http.Request) {
 			msg = fmt.Sprintf("Cannot search. Invalid search expression: %s", err.Error())
 			fmt.Fprintln(w, msg)
 		} else {
-			util.WriteJsonPayload(w, labeledLockers.SearchInDataLockers(label, key))
+			payload.WriteJsonPayload(w, labeledLockers.SearchInDataLockers(label, key))
 			msg = fmt.Sprintf("Reported results for key %s search", key)
 		}
 	} else {
@@ -436,7 +437,7 @@ func getFromDataLocker(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set(constants.HeaderContentType, constants.ContentTypeMarkdown)
 				fmt.Fprint(w, renderLockersMarkdown(data))
 			} else {
-				util.WriteJsonPayload(w, data)
+				payload.WriteJsonPayload(w, data)
 			}
 		} else {
 			fmt.Fprint(w, "{}")
@@ -499,7 +500,7 @@ func clearLocker(w http.ResponseWriter, r *http.Request) {
 	peerLabel := util.GetStringParamValue(r, "peerlabel")
 	result := registry.clearLocker(peerName, peerLabel, r)
 	w.WriteHeader(http.StatusOK)
-	util.WriteJsonPayload(w, result)
+	payload.WriteJsonPayload(w, result)
 	if peerName != "" {
 		if peerLabel != "" {
 			msg = fmt.Sprintf("Peer %s Instance %s data cleared", peerName, peerLabel)
@@ -536,9 +537,9 @@ func getFromPeerLocker(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, data)
 		} else if text, isText := data.(string); util.IsNil(data) || isText && text == "" {
 			// nothing at the path
-			util.WriteJsonPayload(w, map[string]interface{}{})
+			payload.WriteJsonPayload(w, map[string]interface{}{})
 		} else {
-			util.WriteJsonPayload(w, data)
+			payload.WriteJsonPayload(w, data)
 		}
 		msg = fmt.Sprintf("Reported data from path [%s]\n", val)
 	}
@@ -571,7 +572,7 @@ func getPeerLocker(w http.ResponseWriter, r *http.Request) {
 			locker = locker.Trim(level)
 		}
 		result = locker.GetPeerLockersView(peerName, peerLabel, getData)
-		util.WriteJsonPayload(w, result)
+		payload.WriteJsonPayload(w, result)
 		if peerName != "" {
 			msg = fmt.Sprintf("Peer %s data reported", peerName)
 		} else {
@@ -617,7 +618,7 @@ func reportPeersClientResults(w http.ResponseWriter, r *http.Request, peerName s
 		fmt.Fprint(w, msg)
 	} else {
 		result := locker.GetPeersClientResults(peerName, targets, registry.trackingHeaders, registry.crossTrackingHeaders, registry.trackingTimeBuckets, detailed, byInstances)
-		util.WriteJsonPayload(w, result)
+		payload.WriteJsonPayload(w, result)
 		msg = "Reported peers client results"
 	}
 	if global.Flags.EnableRegistryLockerLogs {

@@ -24,6 +24,7 @@ import (
 	"goto/pkg/metrics"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net/http"
 	"regexp"
@@ -192,7 +193,7 @@ func getTriggerCounts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	t.lock.RUnlock()
-	util.WriteJsonPayload(w, counts)
+	payload.WriteJsonPayload(w, counts)
 }
 
 // getTriggerPipes reports the pipe callbacks registered for each trigger target across ports.
@@ -219,14 +220,14 @@ func getTriggerPipes(w http.ResponseWriter, r *http.Request) {
 	for _, pipes := range triggerPipes {
 		sort.Strings(pipes)
 	}
-	util.WriteJsonPayload(w, triggerPipes)
+	payload.WriteJsonPayload(w, triggerPipes)
 }
 
 // getTriggers reports the triggers of the request's port as JSON.
 func getTriggers(w http.ResponseWriter, r *http.Request) {
 	t := getPortTrigger(r)
 	util.AddLogMessage(fmt.Sprintf("Port [%s] Get triggers", util.GetRequestOrListenerPort(r)), r)
-	util.WriteJsonPayload(w, t)
+	payload.WriteJsonPayload(w, t)
 }
 
 // invokeTriggers invokes the HTTP and pipe targets of the named triggers (or of all, if none are named) on demand, reporting the HTTP results; 404 if none are found.
@@ -334,7 +335,7 @@ func (t *Trigger) index(tt *TriggerTarget) {
 func (t *Trigger) addTrigger(w http.ResponseWriter, r *http.Request) {
 	tt := &TriggerTarget{}
 	var err error
-	if err = util.ReadJsonPayload(r, tt); err == nil && tt.Name == "" {
+	if err = payload.ReadJsonPayload(r, tt); err == nil && tt.Name == "" {
 		err = errors.New("trigger name is required")
 	}
 	if err == nil && tt.HTTPTarget != nil {

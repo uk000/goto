@@ -24,6 +24,7 @@ import (
 	"goto/pkg/server/hooks"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 
 	"github.com/gorilla/mux"
 )
@@ -190,7 +191,7 @@ func clearHeaderCounts(w http.ResponseWriter, r *http.Request) {
 // getCounts reports all tracking data as JSON.
 func getCounts(w http.ResponseWriter, r *http.Request) {
 	util.AddLogMessage(fmt.Sprintf("Port [%s] reporting tracking data", util.GetRequestOrListenerPort(r)), r)
-	util.WriteJsonPayload(w, Tracker)
+	payload.WriteJsonPayload(w, Tracker)
 }
 
 // getHeaders reports the port's tracked headers as JSON.

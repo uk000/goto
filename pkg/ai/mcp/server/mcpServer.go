@@ -24,10 +24,10 @@ import (
 	"goto/pkg/global"
 	mcpproxy "goto/pkg/proxy/mcp"
 	"goto/pkg/server/listeners"
-	"goto/pkg/server/response/payload"
-	"goto/pkg/server/response/status"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
+	"goto/pkg/util/status"
 	"log"
 	"maps"
 	"net/http"
@@ -58,7 +58,7 @@ type MCPServer struct {
 	Prompts           map[string]*MCPPrompt           `json:"prompts"`
 	Resources         map[string]*MCPResource         `json:"resources"`
 	ResourceTemplates map[string]*MCPResourceTemplate `json:"templates"`
-	CompletionPayload map[string]*payload.Payload     `json:"completionPayload"`
+	CompletionPayload map[string]*payloadutil.Payload `json:"completionPayload"`
 	Stateless         bool                            `json:"stateless"`
 	Enabled           bool                            `json:"enabled"`
 	URI               string                          `json:"uri,omitempty"`
@@ -213,7 +213,7 @@ func NewMCPServer(p *MCPServerPayload) *MCPServer {
 		Prompts:           map[string]*MCPPrompt{},
 		Resources:         map[string]*MCPResource{},
 		ResourceTemplates: map[string]*MCPResourceTemplate{},
-		CompletionPayload: map[string]*payload.Payload{},
+		CompletionPayload: map[string]*payloadutil.Payload{},
 		sessionContexts:   map[string]*SessionContext{},
 	}
 	server.server = gomcp.NewServer(&server.Implementation, &gomcp.ServerOptions{
@@ -622,7 +622,7 @@ func (m *MCPServer) Clear() {
 	m.Prompts = map[string]*MCPPrompt{}
 	m.Resources = map[string]*MCPResource{}
 	m.ResourceTemplates = map[string]*MCPResourceTemplate{}
-	m.CompletionPayload = map[string]*payload.Payload{}
+	m.CompletionPayload = map[string]*payloadutil.Payload{}
 	m.sessionContexts = map[string]*SessionContext{}
 }
 
@@ -993,7 +993,7 @@ func GetAllComponents(kind string) map[string]map[string]IMCPComponent {
 // AddToolSchemas parses the tool input schemas from the payload and registers them by name for the tools to use.
 func AddToolSchemas(b []byte) ([]string, error) {
 	toolSchemas := []*ToolSchema{}
-	if err := util.ReadJsonOrYamlPayloadFromBytes(b, &toolSchemas); err != nil {
+	if err := payloadutil.ReadJsonOrYamlPayloadFromBytes(b, &toolSchemas); err != nil {
 		log.Println(string(b))
 		return nil, err
 	}
@@ -1046,7 +1046,7 @@ func (m *MCPServer) onProgressNotification(ctx context.Context, req *gomcp.Progr
 func (m *MCPServer) AddCompletionPayload(completionType string, b []byte, delayMin, delayMax time.Duration, delayCount int) int {
 	m.lock.Lock()
 	defer m.lock.Unlock()
-	m.CompletionPayload[completionType] = payload.NewStreamTextPayload(nil, b, 0, delayMin, delayMax, delayCount)
+	m.CompletionPayload[completionType] = payloadutil.NewStreamTextPayload(nil, b, 0, delayMin, delayMax, delayCount)
 	return len(m.CompletionPayload[completionType].TextStream)
 }
 
@@ -1055,7 +1055,7 @@ func (m *MCPServer) onCompletion(ctx context.Context, req *gomcp.CompleteRequest
 	msg := fmt.Sprintf("MCPServer[%d][%s]: Completion Request Received: [%s]", m.Port, m.Name, util.ToJSONText(requestHeaders(req.Extra)))
 	log.Println(msg)
 	notifyClient(ctx, req.Params, msg, req.Session, nil)
-	var completion *payload.Payload
+	var completion *payloadutil.Payload
 	if req.Params != nil && req.Params.Ref != nil {
 		m.lock.RLock()
 		completion = m.CompletionPayload[req.Params.Ref.Type]

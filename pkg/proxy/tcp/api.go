@@ -23,6 +23,7 @@ import (
 	"goto/pkg/server/middleware"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strconv"
 	"strings"
@@ -121,7 +122,7 @@ func addTCPProxyUpstreams(w http.ResponseWriter, r *http.Request) {
 		proxy := GetPortProxy(port)
 		proxy.AddUpstreams(upstreams)
 		msg = fmt.Sprintf("Port [%d]: Added [%d] TCP proxy upstreams", port, len(upstreams))
-		util.WriteJsonOrYAMLPayload(w, upstreams, true)
+		payload.WriteJsonOrYAMLPayload(w, upstreams, true)
 	}
 	util.AddLogMessage(msg, r)
 }
@@ -169,7 +170,7 @@ func getProxy(w http.ResponseWriter, r *http.Request) {
 		result["port"] = port
 		result["tcp"] = proxy
 	}
-	util.WriteJsonPayload(w, result)
+	payload.WriteJsonPayload(w, result)
 	util.AddLogMessage("Reported proxy targets", r)
 }
 
@@ -186,6 +187,6 @@ func getProxyUpstreams(w http.ResponseWriter, r *http.Request) {
 		result["port"] = port
 		result["tcp"] = proxy.getUpstreams()
 	}
-	util.WriteJsonPayload(w, result)
+	payload.WriteJsonPayload(w, result)
 	util.AddLogMessage("Reported proxy upstreams", r)
 }

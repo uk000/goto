@@ -31,6 +31,8 @@ import (
 	"goto/pkg/server/response/trigger"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
+	statusutil "goto/pkg/util/status"
 
 	"github.com/gorilla/mux"
 )
@@ -50,10 +52,9 @@ type PortStatus struct {
 }
 
 var (
-	Middleware       = middleware.NewMiddleware("status", setRoutes, middlewareFunc)
-	TheStatusManager = NewStatusManager()
-	portStatusMap    = map[string]*PortStatus{}
-	statusLock       sync.RWMutex
+	Middleware    = middleware.NewMiddleware("status", setRoutes, middlewareFunc)
+	portStatusMap = map[string]*PortStatus{}
+	statusLock    sync.RWMutex
 )
 
 // setRoutes registers the status config routes under /status, plus the /status/{status} endpoints that respond with a requested status.
@@ -130,7 +131,7 @@ func (ps *PortStatus) snapshotFlipflops() map[string]*FlipFlopConfig {
 // configureStatus parses and applies the status config in the request body for the port; 400 if it can't be parsed.
 func configureStatus(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
-	sc, err := TheStatusManager.ParseAndApplyStatusConfig(port, r.Body)
+	sc, err := statusutil.TheStatusManager.ParseAndApplyStatusConfig(port, r.Body)
 	msg := ""
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -138,7 +139,7 @@ func configureStatus(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, msg)
 	} else {
 		msg = fmt.Sprintf("Parsed status config: %s", sc.Log("HTTP Response Status", port))
-		util.WriteJsonPayload(w, sc)
+		payload.WriteJsonPayload(w, sc)
 	}
 	util.AddLogMessage(msg, r)
 }
@@ -155,17 +156,10 @@ func setStatus(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "Invalid Status")
 		return
 	}
-	status := TheStatusManager.SetStatusFor(port, uriExact, uriPrefix, "", "", nil, statusCodes, times, true)
+	status := statusutil.TheStatusManager.SetStatusFor(port, uriExact, uriPrefix, "", "", nil, statusCodes, times, true)
 	msg := status.Log("HTTP Response Status", port)
 	util.AddLogMessage(msg, r)
 	fmt.Fprintln(w, msg)
-}
-
-// IsForcedStatus tells if a status is forced for the request, for a limited number of times or forever. It only looks,
-// as the status is counted when the response status is applied.
-func IsForcedStatus(r *http.Request) bool {
-	port := util.GetRequestOrListenerPortNum(r)
-	return TheStatusManager.HasStatusFor(port, r.RequestURI, r.Header, r.Method)
 }
 
 // computeResponseStatus returns the status the response should have: a forced status configured for the request if any, else the original one, with its remaining count and whether it was overridden.
@@ -173,7 +167,7 @@ func computeResponseStatus(originalStatus int, r *http.Request) (int, int, bool)
 	port := util.GetRequestOrListenerPortNum(r)
 	overriddenStatus := false
 	responseStatus := originalStatus
-	status, remaining := TheStatusManager.GetStatusFor(port, r.RequestURI, r.Header, r.Method)
+	status, remaining := statusutil.TheStatusManager.GetStatusFor(port, r.RequestURI, r.Header, r.Method)
 	if status > 0 {
 		responseStatus = status
 		overriddenStatus = true
@@ -184,10 +178,10 @@ func computeResponseStatus(originalStatus int, r *http.Request) (int, int, bool)
 // getStatus reports the configured port statuses and flipflop configs as JSON.
 func getStatus(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
-		"PortStatuses":        TheStatusManager.Snapshot(),
+		"PortStatuses":        statusutil.TheStatusManager.Snapshot(),
 		"PortFlipFlopConfigs": snapshotPortStatuses(),
 	}
-	util.WriteJsonPayload(w, data)
+	payload.WriteJsonPayload(w, data)
 	util.AddLogMessage("Delivered statuses", r)
 }
 
@@ -200,7 +194,7 @@ func getStatusCount(w http.ResponseWriter, r *http.Request) {
 	statusLock.RUnlock()
 	if portStatus != nil {
 		if strings.Contains(r.RequestURI, "flipflop") {
-			util.WriteJsonPayload(w, portStatus.snapshotFlipflops())
+			payload.WriteJsonPayload(w, portStatus.snapshotFlipflops())
 			msg = "FlipFlop Status Reproted"
 		} else if status, present := util.GetIntParam(r, "status"); present {
 			portStatus.lock.RLock()
@@ -248,7 +242,7 @@ func clearStatus(w http.ResponseWriter, r *http.Request) {
 			portStatus.countsByResponseStatus = map[int]int{}
 			msg = fmt.Sprintf("Port [%s] Response Status Counts Cleared", util.GetRequestOrListenerPort(r))
 		} else {
-			TheStatusManager.Clear(port, uri, uri)
+			statusutil.TheStatusManager.Clear(port, uri, uri)
 			portStatus.FlipflopConfigs = map[string]*FlipFlopConfig{}
 			msg = fmt.Sprintf("Port [%s] Response Status State Cleared", util.GetRequestOrListenerPort(r))
 			if uri != "" {
@@ -354,7 +348,7 @@ func status(w http.ResponseWriter, r *http.Request) {
 	}
 	util.AddLogMessage(fmt.Sprintf("Requested status [%d] with delay [%s]", requestedStatus, delayText), r)
 	w.Header().Add(HeaderGotoRequestedStatus, strconv.Itoa(requestedStatus))
-	if !IsForcedStatus(r) {
+	if !statusutil.IsForcedStatus(r) {
 		w.WriteHeader(requestedStatus)
 	}
 }

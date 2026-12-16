@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -117,7 +118,7 @@ func serviceRegistry(rpcType string, port int) RPCServiceRegistry {
 // getServices lists all services registered for the rpc type of the request as YAML.
 func getServices(w http.ResponseWriter, r *http.Request) {
 	rpcType := util.GetStringParamValue(r, "rpc")
-	util.WriteYaml(w, serviceRegistry(rpcType, util.GetRequestOrListenerPortNum(r)))
+	payloadutil.WriteYaml(w, serviceRegistry(rpcType, util.GetRequestOrListenerPortNum(r)))
 	util.AddLogMessage(fmt.Sprintf("All %s services listed", rpcType), r)
 }
 
@@ -126,7 +127,7 @@ func getService(w http.ResponseWriter, r *http.Request) {
 	rpcType := util.GetStringParamValue(r, "rpc")
 	rs, _, _, msg, ok := CheckService(w, r, serviceRegistry(rpcType, util.GetRequestOrListenerPortNum(r)))
 	if ok {
-		util.WriteYaml(w, rs)
+		payloadutil.WriteYaml(w, rs)
 		msg = fmt.Sprintf("Service [%s] details served", rs.GetName())
 	} else {
 		fmt.Fprintln(w, msg)
@@ -159,7 +160,7 @@ func getServiceTracking(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		if tracker := GetRPCTracker(port).GetServiceTrackerJSON(service); tracker != nil {
 			tracker.PortTracking = portTrackingOf(service.GetName())
-			util.WriteJsonPayload(w, tracker)
+			payloadutil.WriteJsonPayload(w, tracker)
 			util.AddLogMessage(fmt.Sprintf("Tracking of %s Service [%s] served", rpcType, service.GetName()), r)
 			return
 		}

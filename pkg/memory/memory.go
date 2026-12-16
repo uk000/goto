@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"net/url"
@@ -126,6 +127,14 @@ func (m *MemoryManager) Init() {
 	m.MemoryExtractors = map[string]*MemoryExtractor{}
 	m.allHeaderMatches = []string{}
 	m.hasMatches = false
+}
+
+// Clear removes all the contexts, with the items that they have. The extractors, which are configuration and not
+// memory, are left as they are.
+func (m *MemoryManager) Clear() {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	m.ContextMemory = map[string]*Memory{}
 }
 
 // HasAnyMatches reports whether any extraction match has been configured.
@@ -239,7 +248,7 @@ func (m *MemoryManager) ExtractFromBody(ctxKey, ctx string, body io.ReadCloser, 
 	memory := m.GetOrAddContext(ctx)
 	bodyText := rr.Text()
 	if len(mx.BodyTransforms) > 0 {
-		bodyText = util.TransformPayload(bodyText, mx.BodyTransforms, isYAML)
+		bodyText = payload.TransformPayload(bodyText, mx.BodyTransforms, isYAML)
 	}
 	if len(mx.bodyMatchRegexps) > 0 {
 		for k, re := range mx.bodyMatchRegexps {
@@ -266,8 +275,10 @@ func (m *MemoryManager) ExtractFromBody(ctxKey, ctx string, body io.ReadCloser, 
 func (m *MemoryManager) AddContext(ctx string) *Memory {
 	m.lock.Lock()
 	defer m.lock.Unlock()
-	m.ContextMemory[ctx] = newMemory()
-	return m.ContextMemory[ctx]
+	memory := newMemory()
+	memory.Context = ctx
+	m.ContextMemory[ctx] = memory
+	return memory
 }
 
 // GetOrAddContext returns the memory of the context, creating it if it doesn't exist.
@@ -281,6 +292,7 @@ func (m *MemoryManager) GetOrAddContext(ctx string) *Memory {
 		// another caller may have added it while the lock was not held
 		if memory = m.ContextMemory[ctx]; memory == nil {
 			memory = newMemory()
+			memory.Context = ctx
 			m.ContextMemory[ctx] = memory
 		}
 	}

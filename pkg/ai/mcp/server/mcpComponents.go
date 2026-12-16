@@ -19,8 +19,8 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
-	"goto/pkg/server/response/payload"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"time"
 )
 

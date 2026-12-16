@@ -26,6 +26,7 @@ import (
 	gototls "goto/pkg/tls"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"maps"
 	"net/http"
@@ -291,7 +292,7 @@ func newHTTPTarget() *Target {
 // parseTarget reads a target as JSON or YAML from the reader, and checks that it has a name, endpoints with URLs, and triggers with matches and endpoints.
 func parseTarget(r io.Reader) (*Target, error) {
 	target := newHTTPTarget()
-	if err := util.ReadJsonOrYamlPayloadFromBody(r, target); err != nil {
+	if err := payload.ReadJsonOrYamlPayloadFromBody(r, target); err != nil {
 		return nil, err
 	}
 	if target.Name == "" {

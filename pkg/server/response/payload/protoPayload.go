@@ -29,6 +29,7 @@ import (
 	"goto/pkg/tls"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"io"
 	"log"
 	"net/http"
@@ -42,25 +43,10 @@ import (
 	"github.com/gorilla/mux"
 )
 
-type RequestMatch struct {
-	URIPrefix          string            `yaml:"uriPrefix" json:"uriPrefix,omitempty"`
-	Headers            map[string]string `yaml:"headers" json:"headers,omitempty"`
-	Queries            map[string]string `yaml:"queries" json:"queries,omitempty"`
-	BodyRegexes        []string          `yaml:"bodyRegexes" json:"bodyRegexes,omitempty"`
-	uriCaptureKeys     []string
-	uriRegexp          *regexp.Regexp
-	headerValueMatches map[string]string
-	queryValueMatches  map[string]string
-	router             *mux.Router
-}
-
-type RequestCapture struct {
-	Headers           map[string]string `yaml:"headers" json:"headers,omitempty"`
-	Queries           map[string]string `yaml:"queries" json:"queries,omitempty"`
-	uriCaptureKeys    []string
-	headerCaptureKeys map[string]*types.Pair[*regexp.Regexp, []string]
-	queryCaptureKeys  map[string]*types.Pair[*regexp.Regexp, []string]
-}
+// RequestMatch and RequestCapture are shared with the request side, which matches and captures the same way. See
+// goto/pkg/util/payload.
+type RequestMatch = payloadutil.RequestMatch
+type RequestCapture = payloadutil.RequestCapture
 
 type PayloadPartProcess struct {
 	SplitWith    string `json:"splitWith,omitempty"`
@@ -137,9 +123,7 @@ func (pp *ProtoPayloads) MarshalJSON() ([]byte, error) {
 
 // NewRequestMatch creates a request match for the given URI prefix.
 func NewRequestMatch(uriPrefix string) *RequestMatch {
-	return &RequestMatch{
-		URIPrefix: uriPrefix,
-	}
+	return payloadutil.NewRequestMatch(uriPrefix)
 }
 
 // newResponsePayload builds a payload for the given URI, header, query and body (regex or JSON path) match scope, compiling and validating the matchers and registering the URI route before anything is stored.
@@ -155,7 +139,7 @@ func newResponsePayload(payload []byte, stream, binary bool, contentType, uri, h
 	}
 	var bodyMatchRegexp *regexp.Regexp
 	if len(bodyRegexes) > 0 {
-		if bodyMatchRegexp, err = compileBodyMatch(bodyRegexes); err != nil {
+		if bodyMatchRegexp, err = payloadutil.CompileBodyMatch(bodyRegexes); err != nil {
 			return nil, err
 		}
 	}
@@ -179,7 +163,7 @@ func newResponsePayload(payload []byte, stream, binary bool, contentType, uri, h
 		queryValueMatch = value
 	}
 
-	jsonPaths := util.NewJSONPath().Parse(normalizeBodyPaths(paths))
+	jsonPaths := util.NewJSONPath().Parse(payloadutil.NormalizeBodyPaths(paths))
 
 	var fillers []string
 	if !binary {
@@ -216,34 +200,6 @@ func newResponsePayload(payload []byte, stream, binary bool, contentType, uri, h
 	}, nil
 }
 
-// normalizeBodyPaths lets the JSON paths of a body match be written the way the documentation writes them, the path
-// first and then the name that its value is captured into (.foo.bar={a}). JSON paths are parsed from the other order,
-// the name first and then the path (a={.foo.bar}), under which the documented form is a path that never matches.
-func normalizeBodyPaths(paths []string) []string {
-	normalized := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if pieces := strings.Split(p, "="); len(pieces) == 2 && strings.HasPrefix(pieces[0], ".") {
-			name := pieces[1]
-			if strings.HasPrefix(name, "{") && strings.HasSuffix(name, "}") && !strings.HasPrefix(name, "{.") &&
-				!strings.ContainsAny(name[1:len(name)-1], "{}") {
-				p = name[1:len(name)-1] + "={" + pieces[0] + "}"
-			}
-		}
-		normalized = append(normalized, p)
-	}
-	return normalized
-}
-
-// compileBodyMatch builds the regular expression that a body is matched with: the keywords have to appear in the body
-// in the given order.
-func compileBodyMatch(keywords []string) (*regexp.Regexp, error) {
-	re, err := regexp.Compile("(?i)" + strings.Join(keywords, ".*") + ".*")
-	if err != nil {
-		return nil, fmt.Errorf("invalid body match %v: %s", keywords, err.Error())
-	}
-	return re, nil
-}
-
 // NewResponsePayload creates a payload with the given request matches, captures and encoding options.
 func NewResponsePayload(payload []byte, matches []*RequestMatch, capture *RequestCapture, contentType string, base64Encode, base64Decode, detectJSON, escapeJSON bool) *ResponsePayload {
 	return &ResponsePayload{
@@ -270,7 +226,7 @@ func (rp *ResponsePayload) Process() error {
 	var bodyMatchRegexp *regexp.Regexp
 	if len(rp.BodyMatch) > 0 {
 		var err error
-		if bodyMatchRegexp, err = compileBodyMatch(rp.BodyMatch); err != nil {
+		if bodyMatchRegexp, err = payloadutil.CompileBodyMatch(rp.BodyMatch); err != nil {
 			return err
 		}
 	}
@@ -291,68 +247,33 @@ func (rp *ResponsePayload) Process() error {
 	}
 
 	if rp.RequestCapture == nil {
-		rp.RequestCapture = newRequestCapture()
-	} else {
-		rp.RequestCapture.NonNil()
+		rp.RequestCapture = payloadutil.NewRequestCapture()
 	}
-	for k, v := range rp.RequestCapture.Headers {
-		captures, regexp := util.ReplaceFillersWithCaptureGroupRegex(v)
-		rp.RequestCapture.headerCaptureKeys[k] = types.NewPair(regexp, captures)
+	if err := rp.RequestCapture.Init(); err != nil {
+		return err
 	}
-	for k, v := range rp.RequestCapture.Queries {
-		captures, regexp := util.ReplaceFillersWithCaptureGroupRegex(v)
-		rp.RequestCapture.queryCaptureKeys[k] = types.NewPair(regexp, captures)
+	// The capture is shared with the request side, which captures from the body. A payload is filled from the headers,
+	// the queries and the URI of the request (and its body matches), so a capture of the body would be silently ignored.
+	if len(rp.RequestCapture.BodyPaths) > 0 || len(rp.RequestCapture.BodyRegexes) > 0 {
+		return fmt.Errorf("capture of the body (bodyPaths, bodyRegexes) is not supported for response payloads")
 	}
-
 	for _, match := range rp.RequestMatches {
 		if match.URIPrefix == "" {
 			return fmt.Errorf("URI match is required")
 		}
-		match.URIPrefix = strings.ToLower(match.URIPrefix)
-		_, uriRE, rr, err := util.BuildURIMatcherWhen(match.URIPrefix, true, handleURI, payloadsApplyTo)
-		if err != nil {
-			return fmt.Errorf("failed to add URI match %s with error: %s\n", match.URIPrefix, err.Error())
-		}
-		match.uriRegexp = uriRE
-		match.uriCaptureKeys = util.GetFillersUnmarked(match.URIPrefix)
-		match.router = rr
-
-		for h, v := range match.Headers {
-			if h != "" {
-				h = strings.ToLower(h)
-				if util.IsFiller(v) {
-					if rp.RequestCapture.headerCaptureKeys[h] == nil {
-						captures, regexp := util.ReplaceFillersWithCaptureGroupRegex(v)
-						rp.RequestCapture.headerCaptureKeys[h] = types.NewPair(regexp, captures)
-					}
-				} else if v != "{}" {
-					if match.headerValueMatches == nil {
-						match.headerValueMatches = map[string]string{}
-					}
-					match.headerValueMatches[h] = v
-				}
-			}
-		}
-		for q, v := range match.Queries {
-			if q != "" {
-				q = strings.ToLower(q)
-				if util.IsFiller(v) {
-					if rp.RequestCapture.queryCaptureKeys[q] == nil {
-						captures, regexp := util.ReplaceFillersWithCaptureGroupRegex(v)
-						rp.RequestCapture.queryCaptureKeys[q] = types.NewPair(regexp, captures)
-					}
-				} else if v != "{}" {
-					if match.queryValueMatches == nil {
-						match.queryValueMatches = map[string]string{}
-					}
-					match.queryValueMatches[q] = v
-				}
-			}
+		if err := match.Init(rp.RequestCapture, responseURIMatcher); err != nil {
+			return err
 		}
 	}
 	rp.fillers = util.GetFillersUnmarked(string(rp.Payload))
 	rp.bodyMatchRegexp = bodyMatchRegexp
 	return nil
+}
+
+// responseURIMatcher registers the URI of a match on the router that serves payloads, so that requests for it get the payload.
+func responseURIMatcher(uriPrefix string) (*regexp.Regexp, *mux.Router, error) {
+	_, re, rr, err := util.BuildURIMatcherWhen(uriPrefix, true, handleURI, payloadsApplyTo)
+	return re, rr, err
 }
 
 // PrepareJSONStreamPayload builds a stream of count items from the JSON array in the payload, repeating its elements as needed.
@@ -365,7 +286,7 @@ func (rp *ResponsePayload) PrepareJSONStreamPayload(count int) {
 		if len(jsonArray) > 0 {
 			for i := 0; i < count; {
 				for _, v := range jsonArray {
-					b = append(b, util.ToJSONBytes(v))
+					b = append(b, payloadutil.ToJSONBytes(v))
 					i++
 					if i >= count {
 						break
@@ -611,7 +532,7 @@ func (pp *ProtoPayloads) HasPayloadFor(requestURI string, header http.Header, qu
 	for _, rps := range pp.PayloadByURIWithMatches {
 		for _, rp := range rps {
 			for _, m := range rp.RequestMatches {
-				if m.uriRegexp != nil && m.uriRegexp.MatchString(requestURI) {
+				if m.HasURIRegexp() && m.MatchURI(requestURI) {
 					return true
 				}
 			}
@@ -648,7 +569,7 @@ func (pp *ProtoPayloads) GetMatchingResponsePayload(requestURI string, header ht
 	for _, uri := range sortedURIs(withMatches) {
 		for _, rp := range pp.PayloadByURIWithMatches[uri] {
 			for _, m := range rp.RequestMatches {
-				if m.match(requestURI, header, query) {
+				if m.Match(requestURI, header, query) {
 					return nil, rp, nil, true
 				}
 			}
@@ -707,63 +628,6 @@ func (pp *ProtoPayloads) GetMatchingResponsePayload(requestURI string, header ht
 		return newBodyReader, pp.DefaultPayload, nil, true
 	}
 	return newBodyReader, nil, nil, false
-}
-
-// match tells if the request URI, headers and queries satisfy the match; headers and queries must be present, and equal their configured values where one is set.
-func (m *RequestMatch) match(requestURI string, headers http.Header, query url.Values) bool {
-	if m.uriRegexp != nil && !m.uriRegexp.MatchString(requestURI) {
-		return false
-	}
-	matched := true
-	for k := range m.Headers {
-		if !matchKV(k, m.headerValueMatches, headers.Get(k)) {
-			matched = false
-			break
-		}
-	}
-	if !matched {
-		return false
-	}
-	for k := range m.Queries {
-		if !matchKV(k, m.queryValueMatches, query.Get(k)) {
-			matched = false
-			break
-		}
-	}
-	return matched
-}
-
-// matchKV tells if a header or query value is present and equals the configured value for that name, if any (case-insensitively).
-func matchKV(k string, valueMatches map[string]string, v string) bool {
-	if len(v) == 0 {
-		return false
-	}
-	// The value matches are kept under the lowercase name of the header or the query.
-	if v2 := valueMatches[strings.ToLower(k)]; v2 != "" {
-		if !strings.EqualFold(v, v2) {
-			return false
-		}
-	}
-	return true
-}
-
-// newRequestCapture creates a request capture with empty capture maps.
-func newRequestCapture() *RequestCapture {
-	return &RequestCapture{
-		uriCaptureKeys:    []string{},
-		headerCaptureKeys: map[string]*types.Pair[*regexp.Regexp, []string]{},
-		queryCaptureKeys:  map[string]*types.Pair[*regexp.Regexp, []string]{},
-	}
-}
-
-// NonNil ensures the header and query capture maps are allocated.
-func (rc *RequestCapture) NonNil() {
-	if rc.headerCaptureKeys == nil {
-		rc.headerCaptureKeys = map[string]*types.Pair[*regexp.Regexp, []string]{}
-	}
-	if rc.queryCaptureKeys == nil {
-		rc.queryCaptureKeys = map[string]*types.Pair[*regexp.Regexp, []string]{}
-	}
 }
 
 // encodePayload returns the payload base64 (raw URL) encoded.
@@ -915,12 +779,7 @@ func (rp *ResponsePayload) getFilledPayload(r *http.Request, captures map[string
 			}
 		}
 		if rp.RequestCapture != nil {
-			for k, pair := range rp.RequestCapture.headerCaptureKeys {
-				part = processCaptures(part, r.Header.Get(k), pair, rp.DetectJSON, rp.EscapeJSON)
-			}
-			for k, pair := range rp.RequestCapture.queryCaptureKeys {
-				part = processCaptures(part, query.Get(k), pair, rp.DetectJSON, rp.EscapeJSON)
-			}
+			part = rp.RequestCapture.FillPayload(part, r.Header, query, rp.DetectJSON, rp.EscapeJSON)
 		}
 		if rp.QueryCaptureKey != "" {
 			for k, values := range query {
@@ -930,7 +789,7 @@ func (rp *ResponsePayload) getFilledPayload(r *http.Request, captures map[string
 			}
 		}
 		if len(rp.Transforms) > 0 {
-			part = util.TransformPayload(util.Read(r.Body), rp.Transforms, util.IsYAMLContentType(r.Header))
+			part = payloadutil.TransformPayload(util.Read(r.Body), rp.Transforms, util.IsYAMLContentType(r.Header))
 		}
 		for k, v := range captures {
 			part = strings.Replace(part, util.MarkFiller(k), v, -1)
@@ -942,26 +801,4 @@ func (rp *ResponsePayload) getFilledPayload(r *http.Request, captures map[string
 		rawPayload = bytes.ReplaceAll(rawPayload, []byte(from), []byte(to))
 	}
 	return rawPayload
-}
-
-// processCaptures replaces the capture keys in the payload with the values captured from the given header or query value, quoting JSON-looking values as configured.
-func processCaptures(payload string, value string, pair *types.Pair[*regexp.Regexp, []string], detectJSON, escapteJSON bool) string {
-	if value != "" && pair.Left != nil {
-		captures := util.GetCaptureGroupValues(pair.Left, pair.Right, value)
-		for k, v := range captures {
-			isJSONValue := strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") || strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}")
-			if isJSONValue {
-				if detectJSON {
-					k = "\"" + k + "\""
-				} else if escapteJSON {
-					if v2, err := json.Marshal(v); err == nil {
-						v = string(v2)
-					}
-					k = "\"" + k + "\""
-				}
-			}
-			payload = strings.Replace(payload, k, v, -1)
-		}
-	}
-	return payload
 }

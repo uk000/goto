@@ -398,3 +398,379 @@ $ curl localhost:8080/request/ignore
 
 </p>
 </details>
+
+## Request Validation
+
+Validates the requests that match a criteria, captures values from them into [memory](../../memory/README.md) (and keeps the payload and the reason of those that are not valid there too), and responds to them. Validations are configured per port, in order, and are applied to traffic requests only: admin and goto-internal URIs are never validated. They apply to the requests that are answered by [response payloads](../response/payload/README.md) too.
+
+#### APIs
+###### <small>* These APIs can be invoked with prefix `/port={port}/...` to configure/read data of one port via another.</small>
+
+|METHOD|URI|Description|
+|---|---|---|
+|POST, PUT | /request/validation/add    | Add the validation, or the list of validations, in the body (JSON or YAML). None is added unless all are valid (`400` otherwise, with the reason) |
+|POST, PUT | /request/validation/clear  | Remove all the validations of the port |
+|GET       | /request/validation        | Get the validations of the port, in the order that they are applied |
+
+A validation has these (all optional, but one of `validate`, `capture`, `validResponse` and `invalidResponse` is needed):
+
+* `match`: the requests that it applies to (all requests if it has none): `uriPrefix` (`{name}` is a variable), `headers` and `queries` (name to the value that has to be present, `{}` or `{name}` for any value), and `bodyRegexes` (keywords that have to be in the body, in the given order).
+* `validate`: `headers` (`name`, `isPresent`, `valueIn`, `invert`) and `payload` (`isPresent`, `hasPaths`, `hasPathValues`, `invert`) validations, which all have to pass. `valueIn` values and the values of `hasPathValues` (`[path, value]`) are compared as they are, or as regexes that have to match all of the value. Paths are JSON paths of a JSON or YAML body, e.g. `.user.id`.
+* `capture`: values to capture from the request: `headers` and `queries` (name to a pattern with `{name}` fillers, e.g. `Bearer {token}`), `bodyPaths` (`name={.json.path}`) and `bodyRegexes` (name to a regex, whose first group is captured). A `{name}` variable of the `uriPrefix` and a `{name}` value of a header or query in `match` are captured too.
+* `validResponse`, `invalidResponse`: `statusCode`, `payload` and `contentType` of the response to send (the status is `200` and `400` if not given; the content type is JSON if the payload is).
+
+The default response of an invalid request (when the validation has no `invalidResponse`) is a report of the conditions that the request failed, which the validation records as it validates it. Every condition that fails is reported, and not only the first one:
+
+* `error` and `validation`: what it is, and the position (from 1) of the validation among those of the port (as listed by `GET /request/validation`) that the request failed.
+* `failures`: for each condition that failed, the `type` (`header` or `payload`) and `index` (position, from 1, in `validate.headers` or `validate.payload`) of the validation it is of, the header `name` or the JSON `path`, the `condition` (`isPresent`, `valueIn`, `hasPaths`, `hasPathValues`, `format` for a payload that is not JSON or YAML when a path needs it, or `invert` for a validation that was to fail and did not), what was `expected` and what was found (`actual`) where there is something to tell, and the `reason` in a sentence.
+
+For a request, the validations that match it are applied in the order that they were added, until one responds: if the request is valid, the `validResponse` is sent if there is one (and otherwise the next validation is applied); if it is not valid, the `invalidResponse` is sent if there is one, and otherwise the status is `400` with a JSON report of what it failed (see below). A request that no validation responds to goes on to the rest of the middlewares. When a validation that has a `capture` matches, the values it captures (if any) are stored in a new memory context of the port, named by a number and the time (e.g. `3-20261215T101500.123Z`), whether or not the request is valid. Contexts are not removed until the memory is cleared (`POST /memory/contexts/clear`, or when goto restarts), so a validation that captures from all requests grows the memory with each of them.
+
+A request that is not valid is also recorded in memory, so that you can see what it was and why it was not valid, whether or not the validation has a `capture` or an `invalidResponse` (it is stored in the context of the captures of the request, if it has them, and in a new context of its own if not). These items are added to the context:
+
+|Key|Value|
+|---|---|
+|`invalid.payload`|The body of the request, as it was received. A body of more than 64 KB (65536 bytes) is cut there (not in the middle of a character), with the note `... [cut: {kept} of {size} bytes are kept]` at the end (`{kept}` is 65536, or a few bytes less if the cut would be in the middle of a character).|
+|`invalid.reason`|The reasons in a text: the `reason` of each of the conditions that failed, separated by `; `.|
+|`invalid.failures`|The conditions that failed, as in the `failures` of the default response (a JSON list of the `type`, `index`, `name`, `path`, `condition`, `expected`, `actual` and `reason` of each).|
+|`invalid.request`|The method and URI of the request, with its query, e.g. `POST /foo/123?a=b`.|
+|`invalid.validation`|The position (from 1) of the validation that the request failed.|
+
+A request that is valid, and has nothing to capture, is not recorded: it creates no context. Note that the stored payloads are the bodies of the requests as they are, and can have sensitive data, and that they stay in memory (up to 64 KB for each request that is not valid) until the [memory is cleared](../../memory/README.md#memory-apis) (or goto is restarted): a port that gets many requests that are not valid grows its memory with each of them. A validation does not need a `capture` for this to apply; one with only `validate` and the default response records the requests that it rejects.
+
+<details>
+<summary>Request Validation API Examples</summary>
+
+```
+curl -X POST localhost:8080/request/validation/add --data '
+{
+  "match": {"uriPrefix": "/foo/{bar}", "headers": {"X-Foo": "{foo}"}},
+  "validate": {
+    "headers": [{"name": "Authorization", "isPresent": true}],
+    "payload": [{"hasPaths": [".items"], "hasPathValues": [[".type", "foo|bar"]]}]
+  },
+  "capture": {"headers": {"Authorization": "Bearer {token}"}, "bodyPaths": ["type={.type}"]},
+  "invalidResponse": {"statusCode": 422, "payload": "{\"error\":\"invalid payload\"}"}
+}'
+
+
+# Runtime traffic for the validation above.
+
+# 1. Matches and is valid.
+#    - Matches: the URI starts with /foo/ (the segment after it is the variable `bar`, here 123) and the X-Foo header
+#      is present (its value is the variable `foo`, here abc).
+#    - Valid: the Authorization header is present, the body has the field `.items`, and `.type` is foo (it has to be
+#      `foo` or `bar`, as a regex that matches all of the value).
+#    - Captured, into a new memory context: bar=123, foo=abc, token=s3cr3t (Authorization without `Bearer `), type=foo.
+#    - Response: there is no `validResponse`, so the request goes on through the rest of the middlewares, and is
+#      answered as it would be without the validation (here, goto's default response that describes the request).
+curl -i -X POST localhost:8080/foo/123 -H 'X-Foo: abc' -H 'Authorization: Bearer s3cr3t' \
+  -H 'Content-Type: application/json' --data '{"type":"foo","items":[1,2]}'
+
+# HTTP/1.1 200 OK
+# Content-Type: application/json
+#
+# {
+#   "Goto-Port": "8080",
+#   "Request-Method": "POST",
+#   "Request-URI": "/foo/123",
+#   "headers": {
+#     "Request-Authorization": ["Bearer s3cr3t"],
+#     "Request-X-Foo": ["abc"],
+#     ...
+#   },
+#   ...
+# }
+
+
+# 2. Matches, but the payload is not valid.
+#    - Matches for the same reasons as the first request.
+#    - Not valid: `.type` is baz, which is neither foo nor bar.
+#    - Captured: the values of a request that matches are captured whether it is valid or not: bar=123, foo=abc,
+#      token=s3cr3t, type=baz.
+#    - Recorded as not valid: its payload, and the reason, are stored with the captured values (see the memory below).
+#    - Response: the `invalidResponse` of the validation.
+curl -i -X POST localhost:8080/foo/123 -H 'X-Foo: abc' -H 'Authorization: Bearer s3cr3t' \
+  -H 'Content-Type: application/json' --data '{"type":"baz","items":[1,2]}'
+
+# HTTP/1.1 422 Unprocessable Entity
+# Content-Type: application/json
+#
+# {"error":"invalid payload"}
+
+
+# 3. Matches, but the Authorization header is missing.
+#    - Matches: X-Foo is present (foo=xyz), and the URI gives bar=456.
+#    - Not valid: the header validation fails (the payload is fine: `.items` exists, even if it is empty, and `.type` is bar).
+#    - Captured: bar=456, foo=xyz, type=bar. There is no token, as there is no Authorization header to capture it from.
+#    - Recorded as not valid, as for the second request, with the header that is missing as the reason.
+#    - Response: the `invalidResponse`, as for any other failure.
+curl -i -X POST localhost:8080/foo/456 -H 'X-Foo: xyz' \
+  -H 'Content-Type: application/json' --data '{"type":"bar","items":[]}'
+
+# HTTP/1.1 422 Unprocessable Entity
+# Content-Type: application/json
+#
+# {"error":"invalid payload"}
+
+
+# 4. Does not match: the X-Foo header, which `match` requires, is missing.
+#    - The validation does not apply: nothing is validated or captured, and no memory context is created.
+#    - Response: the request is served as it would be without the validation, though it has no Authorization header
+#      and the body would not have passed (here, the same default response as in the first request).
+curl -i -X POST localhost:8080/foo/789 -H 'Content-Type: application/json' --data '{"type":"nope"}'
+
+# HTTP/1.1 200 OK
+# ...
+
+
+# 5. Does not match: the URI does not start with /foo/. Nothing is validated or captured, as in the previous request.
+curl -i -X POST localhost:8080/other/1 -H 'X-Foo: abc' --data '{"type":"nope"}'
+
+# HTTP/1.1 200 OK
+# ...
+
+
+# What was stored: one context for each of the 3 requests that matched (the requests 1, 2 and 3), named by their
+# number and the time (UTC). Requests 4 and 5 did not match, so they have none. The request 1 was valid, so it has only
+# its captures. The requests 2 and 3 were not valid, so they have the payload that they had and the reasons for it too.
+curl localhost:8080/memory/contexts/memory
+
+# {
+#   "1-20261216T064640.529Z": {
+#     "context": "1-20261216T064640.529Z",
+#     "items": {"bar": "123", "foo": "abc", "token": "s3cr3t", "type": "foo"}
+#   },
+#   "2-20261216T064640.531Z": {
+#     "context": "2-20261216T064640.531Z",
+#     "items": {
+#       "bar": "123",
+#       "foo": "abc",
+#       "invalid.failures": "[{\"type\":\"payload\",\"index\":1,\"condition\":\"hasPathValues\",\"path\":\".type\",\"expected\":\"foo|bar\",\"actual\":\"baz\",\"reason\":\"payload field [.type] has value [baz], not [foo|bar]\"}]",
+#       "invalid.payload": "{\"type\":\"baz\",\"items\":[1,2]}",
+#       "invalid.reason": "payload field [.type] has value [baz], not [foo|bar]",
+#       "invalid.request": "POST /foo/123",
+#       "invalid.validation": "1",
+#       "token": "s3cr3t",
+#       "type": "baz"
+#     }
+#   },
+#   "3-20261216T064640.532Z": {
+#     "context": "3-20261216T064640.532Z",
+#     "items": {
+#       "bar": "456",
+#       "foo": "xyz",
+#       "invalid.failures": "[{\"type\":\"header\",\"index\":1,\"name\":\"Authorization\",\"condition\":\"isPresent\",\"expected\":\"present\",\"actual\":\"absent\",\"reason\":\"header [Authorization] is not present\"}]",
+#       "invalid.payload": "{\"type\":\"bar\",\"items\":[]}",
+#       "invalid.reason": "header [Authorization] is not present",
+#       "invalid.request": "POST /foo/456",
+#       "invalid.validation": "1",
+#       "type": "bar"
+#     }
+#   }
+# }
+# (the real output has the default context too, which is empty, and the items are in one line)
+
+# One value of a context, as text: why the request of the second context was not valid, and what it had sent.
+curl localhost:8080/memory/context/2-20261216T064640.531Z/memory/get/invalid.reason
+curl localhost:8080/memory/context/2-20261216T064640.531Z/memory/get/invalid.payload
+
+# payload field [.type] has value [baz], not [foo|bar]
+# {"type":"baz","items":[1,2]}
+
+
+# Other responses, for validations that are configured differently.
+#
+# With `"validResponse": {"statusCode": 202, "payload": "{\"status\":\"accepted\"}"}` in the validation, the first
+# request is answered by it, instead of going on through the middlewares:
+#
+#   HTTP/1.1 202 Accepted
+#   Content-Type: application/json
+#
+#   {"status":"accepted"}
+#
+# Without an `invalidResponse`, a request that is not valid gets a 400 with a report of the conditions that it failed.
+# For the second request (the value at `.type` is not one of those that are expected):
+#
+#   HTTP/1.1 400 Bad Request
+#   Content-Type: application/json
+#
+#   {
+#     "error": "Request validation failed",
+#     "validation": 1,
+#     "failures": [
+#       {
+#         "type": "payload",
+#         "index": 1,
+#         "condition": "hasPathValues",
+#         "path": ".type",
+#         "expected": "foo|bar",
+#         "actual": "baz",
+#         "reason": "payload field [.type] has value [baz], not [foo|bar]"
+#       }
+#     ]
+#   }
+#
+# And for a request that has no Authorization header and no `.items` in the body, both conditions are reported:
+#
+#   {
+#     "error": "Request validation failed",
+#     "validation": 1,
+#     "failures": [
+#       {
+#         "type": "header",
+#         "index": 1,
+#         "name": "Authorization",
+#         "condition": "isPresent",
+#         "expected": "present",
+#         "actual": "absent",
+#         "reason": "header [Authorization] is not present"
+#       },
+#       {
+#         "type": "payload",
+#         "index": 1,
+#         "condition": "hasPaths",
+#         "path": ".items",
+#         "expected": "present",
+#         "actual": "absent",
+#         "reason": "payload has no field at [.items]"
+#       }
+#     ]
+#   }
+#
+# The same is reported for a header whose value is not one of the `valueIn`, with the values that it has:
+#
+#   {"type": "header", "index": 1, "name": "X-Env", "condition": "valueIn", "expected": ["prod", "stage-[0-9]+"],
+#    "actual": ["dev"], "reason": "header [X-Env] value [dev] is not one of [prod stage-[0-9]+]"}
+
+
+curl localhost:8080/request/validation
+curl -X POST localhost:8080/request/validation/clear
+```
+
+</details>
+
+<details>
+<summary>Request Validation with Response Payload Example</summary>
+
+A request that fails the validation gets the failure response. A request that passes all the validations goes on through the middleware chain, and gets the [response payload](../response/payload/README.md) that is configured for it.
+
+```
+# 1. The validation. It applies to the requests whose URI starts with /orders:
+#    - the X-Api-Key header has to be present
+#    - the body (JSON or YAML) has to have `.customer.id` and `.items`, and `.type` has to be `standard` or `gift`
+#    It captures the API key and the customer id, and has a response for the requests that fail it. It has no
+#    `validResponse`, so the requests that pass it go on to the rest of the middlewares.
+curl -X POST localhost:8080/request/validation/add --data '
+{
+  "match": {"uriPrefix": "/orders"},
+  "validate": {
+    "headers": [{"name": "X-Api-Key", "isPresent": true}],
+    "payload": [{"hasPaths": [".customer.id", ".items"], "hasPathValues": [[".type", "standard|gift"]]}]
+  },
+  "capture": {"headers": {"X-Api-Key": "{apiKey}"}, "bodyPaths": ["customer={.customer.id}"]},
+  "invalidResponse": {"statusCode": 422, "payload": "{\"error\":\"invalid order\"}"}
+}'
+
+# Added [1] validations to port [8080]
+
+
+# 2. The response payload, for the same URI.
+curl -X POST localhost:8080/response/payload/set/matches --data '
+{
+  "matches": [{"uriPrefix": "/orders"}],
+  "payload": "{\"status\":\"accepted\",\"message\":\"order received\"}",
+  "contentType": "application/json"
+}'
+
+
+# 3. A request that passes the validation: it has the key, and the body has the paths and a `.type` that is allowed.
+#    The validation captures apiKey=k-123 and customer=c-42, and the request goes on and is served by the payload.
+curl -i -X POST localhost:8080/orders -H 'X-Api-Key: k-123' -H 'Content-Type: application/json' \
+  --data '{"type":"gift","customer":{"id":"c-42"},"items":[{"sku":"a1","qty":2}]}'
+
+# HTTP/1.1 200 OK
+# Content-Type: application/json
+#
+# {
+#   "message": "order received",
+#   "status": "accepted"
+# }
+
+
+# 4. A request that fails the validation: there is no X-Api-Key header.
+#    The validation fails, so the request is answered by the `invalidResponse`, and never gets to the payload.
+#    It captures customer=c-42, as the body has it, and there is no API key to capture.
+curl -i -X POST localhost:8080/orders -H 'Content-Type: application/json' \
+  --data '{"type":"gift","customer":{"id":"c-42"},"items":[{"sku":"a1","qty":2}]}'
+
+# HTTP/1.1 422 Unprocessable Entity
+# Content-Type: application/json
+#
+# {"error":"invalid order"}
+
+
+# 5. A request that fails the validation of its body: `.type` is not one of the types, and there is no `.items`.
+#    Answered by the `invalidResponse`, as for any other failure. It captures apiKey=k-123 and customer=c-43.
+curl -i -X POST localhost:8080/orders -H 'X-Api-Key: k-123' -H 'Content-Type: application/json' \
+  --data '{"type":"rush","customer":{"id":"c-43"}}'
+
+# HTTP/1.1 422 Unprocessable Entity
+# Content-Type: application/json
+#
+# {"error":"invalid order"}
+
+
+# 6. A URI that the validation does not match is not validated, and is served as it is without it: here, by goto's
+#    default response, as it has no payload. (A payload that matches it would be served.)
+curl localhost:8080/health
+
+# What was stored: a context for each of the requests that matched, whether they passed or not. The requests that failed
+# (4 and 5) have the payload that they had in `invalid.payload`, and the reasons in `invalid.reason`, with their captures.
+curl localhost:8080/memory/contexts/memory
+```
+
+Without the `invalidResponse`, the requests of 4 and 5 are answered with the [report of the failed conditions](#request-validation) instead of the `422`.
+
+##### The same, in a startup config and with ctl
+
+The validations are part of the HTTP config of a server port, next to its response payloads, and are the same as those of the API: `request.validations` takes the validations that `/request/validation/add` takes (a list of them, in YAML or JSON), and `response.payloads` the payloads that `/response/payload/set/matches` takes.
+
+```yaml
+http:
+  servers:
+  - port: 8080
+    request:
+      validations:
+      - match:
+          uriPrefix: /orders
+        validate:
+          headers:
+          - name: X-Api-Key
+            isPresent: true
+          payload:
+          - hasPaths: [".customer.id", ".items"]
+            hasPathValues:
+            - [".type", "standard|gift"]
+        capture:
+          headers:
+            X-Api-Key: "{apiKey}"
+          bodyPaths:
+          - "customer={.customer.id}"
+        invalidResponse:
+          statusCode: 422
+          payload: '{"error":"invalid order"}'
+    response:
+      payloads:
+      - matches:
+        - uriPrefix: /orders
+        payload: '{"status":"accepted","message":"order received"}'
+        contentType: application/json
+```
+
+* As a startup config (a file in a path of `--config`), goto loads it when it starts, and again when the file changes: the validations that the file added are replaced by those of the new version, and removed when the file is removed. Validations that the port got in another way (the API) are left alone.
+* With ctl (`goto apply -f <file>`), the same file is sent to the APIs of the goto of the current context: the validations of each port in one call to `/port={port}/request/validation/add`, and then its payloads. (Known issue, not specific to validations: a response payload that is JSON text is escaped once more on its way through ctl, and is served with a backslash before each of its quotes. Use a startup config or the API for such payloads; validations are not affected.)
+* The validations are loaded before the payloads, and if one of the validations of a port is not valid none of them is added (it is reported in the log), while the payloads are loaded all the same.
+* A port with both behaves as in the example above: a request that passes the validations of the port is served by its payload, and one that fails them gets the failure response.
+
+</details>

@@ -22,6 +22,7 @@ import (
 	"goto/pkg/server/middleware"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func setRoutes(r *mux.Router) {
 
 // showVersion responds with the goto version and commit.
 func showVersion(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, map[string]string{"version": global.Version, "commit": global.Commit})
+	payload.WriteJsonPayload(w, map[string]string{"version": global.Version, "commit": global.Commit})
 }
 
 // printRoutes reads the level, query, url and refresh options of the request and reports the routes/APIs as text, JSON or YAML.
@@ -99,7 +100,7 @@ func PrintRoutes(w http.ResponseWriter, level int, query, baseURL string, refres
 			fmt.Fprintln(w, v)
 		}
 	} else {
-		util.WriteJsonOrYAMLPayload(w, outputRoutes, yaml)
+		payload.WriteJsonOrYAMLPayload(w, outputRoutes, yaml)
 	}
 }
 

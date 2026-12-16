@@ -58,6 +58,7 @@ import (
 	"goto/pkg/server/probes"
 	"goto/pkg/server/request"
 	"goto/pkg/server/request/body"
+	"goto/pkg/server/request/validation"
 	"goto/pkg/server/response"
 	"goto/pkg/server/stream"
 	"goto/pkg/server/tcp"
@@ -73,6 +74,9 @@ func init() {
 
 	middleware.InterceptedCore = append(middleware.InterceptedCore, request.CoreMiddlewares...)
 	middleware.InterceptedCore = append(middleware.InterceptedCore, response.CoreMiddlewares...)
+	// The requests for the URIs of response payloads are answered by the routes of the match router, before the
+	// intercepted chain is reached, and the request validations have to apply to them too.
+	middleware.MatchRouterCore = []*middleware.Middleware{validation.Middleware}
 
 	middleware.Unintercepted = []*middleware.Middleware{
 		tunnel.TunnelCountMiddleware, tunnel.Middleware, probes.Middleware,

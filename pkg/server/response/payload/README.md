@@ -333,7 +333,7 @@ Body of `POST /response/payload/set/matches` (a single object, or an array of ob
 | streamPayload | []string/[]bytes | none | Collection of string/bytes to be streamed back as payload (used when `payload` is empty) |
 | contentType | string | `application/json` | Content type to be set for the returned payload |
 | matches | []RequestMatch | none, **required** | Collection of request match objects specifying the match rules. Matches are OR-ed; the payload is served when any of them matches |
-| capture | RequestCapture | none | Request capture object specifies the headers and queries from which additional values to be captured (in addition to those specified in matches) |
+| capture | RequestCapture | none | Request capture object specifies the headers and queries from which additional values to be captured (in addition to those specified in matches). The type is shared with request validations (`goto/pkg/util/payload`), whose `bodyPaths` and `bodyRegexes` captures are not supported here and are refused |
 | base64Encode | bool | false | Specifies if the response should be base64 (raw URL alphabet) encoded before delivery |
 | base64Decode | bool | false | Specifies if the response should be base64 decoded before delivery |
 | detectJSON | bool | false | Specifies if Goto should detect JSON inside Header/Query values, and output those in the response payload as JSONs instead of escaped text. This should be set to true when also encoding json as base64 strings. |

@@ -22,6 +22,7 @@ import (
 	"goto/pkg/constants"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"maps"
 	"net/http"
@@ -57,7 +58,7 @@ func fetchAgentCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := fmt.Sprintf("Fetched agent card successfully for agent [%s], from url [%s], authority [%s]", card.Name, url, authority)
-	util.WriteJsonPayload(w, card)
+	payload.WriteJsonPayload(w, card)
 	util.AddLogMessage(msg, r)
 }
 
@@ -76,7 +77,7 @@ func invokeAgent(w http.ResponseWriter, r *http.Request, stream bool) {
 	call := &AgentCall{}
 	name := util.GetStringParamValue(r, "agent")
 	port := util.GetRequestOrListenerPortNum(r)
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, &call)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r.Body, &call)
 	if err != nil {
 		util.SendBadRequest(w, r, "Failed to parse payload with error [%s]", err.Error())
 		return
@@ -136,7 +137,7 @@ func invokeAgent(w http.ResponseWriter, r *http.Request, stream bool) {
 			}
 			headers["error"] = err.Error()
 		}
-		util.WriteJsonPayload(w, headers)
+		payload.WriteJsonPayload(w, headers)
 		util.AddLogMessage(msg, r)
 	} else {
 		if headers == nil {
@@ -152,7 +153,7 @@ func invokeAgent(w http.ResponseWriter, r *http.Request, stream bool) {
 			}
 		}
 		output["headers"] = headers
-		util.WriteJsonPayload(w, output)
+		payload.WriteJsonPayload(w, output)
 	}
 }
 
@@ -172,10 +173,10 @@ func streamAgentResponse(agent string, stream bool, output map[string]map[string
 				fmt.Fprintln(w, msg)
 			}
 			if data != nil {
-				util.WriteJsonPayload(w, data)
+				payload.WriteJsonPayload(w, data)
 			} else if !util.IsNil(other) {
 				// The structured data of a stream is given as other data.
-				util.WriteJsonPayload(w, other)
+				payload.WriteJsonPayload(w, other)
 			}
 			fw.Flush()
 			msg := fmt.Sprintf("Received stream response from agent [%s][%s], response: %s", agent, id, msg)

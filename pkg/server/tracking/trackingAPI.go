@@ -21,6 +21,7 @@ import (
 	"goto/pkg/server/hooks"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 
@@ -132,5 +133,5 @@ func clearCounts(w http.ResponseWriter, r *http.Request) {
 // getCounts reports the tracking data as JSON.
 func getCounts(w http.ResponseWriter, r *http.Request) {
 	util.AddLogMessage(fmt.Sprintf("Port [%s] reporting tracking data", util.GetRequestOrListenerPort(r)), r)
-	util.WriteJsonPayload(w, Tracker)
+	payload.WriteJsonPayload(w, Tracker)
 }

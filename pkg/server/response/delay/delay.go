@@ -27,6 +27,7 @@ import (
 	"goto/pkg/server/middleware"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 
 	"github.com/gorilla/mux"
 )
@@ -128,7 +129,7 @@ func getDelay(w http.ResponseWriter, r *http.Request) {
 	defer delayLock.RUnlock()
 	listenerPort := util.GetRequestOrListenerPort(r)
 	delay := delayByPort[listenerPort]
-	util.WriteJsonPayload(w, map[string]interface{}{"delay": delay, "count": delayCountByPort[listenerPort]})
+	payload.WriteJsonPayload(w, map[string]interface{}{"delay": delay, "count": delayCountByPort[listenerPort]})
 	util.AddLogMessage("Delay reported", r)
 }
 

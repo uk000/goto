@@ -21,6 +21,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"math"
 	"net/http"
 	"strconv"
@@ -87,7 +88,7 @@ func configureTCP(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	port := util.GetIntParamValue(r, "port")
 	tcpConfig := &TCPConfig{Port: port}
-	if err := util.ReadJsonPayload(r, tcpConfig); err == nil {
+	if err := payloadutil.ReadJsonPayload(r, tcpConfig); err == nil {
 		if _, msg = InitTCPConfig(port, tcpConfig); msg == "" {
 			msg = fmt.Sprintf("TCP configuration applied to port %d", port)
 		} else {

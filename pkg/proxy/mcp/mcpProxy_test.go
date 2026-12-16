@@ -29,8 +29,8 @@ import (
 	"testing"
 
 	"goto/pkg/global"
-	"goto/pkg/server/response/status"
 	"goto/pkg/util"
+	"goto/pkg/util/status"
 
 	"github.com/gorilla/mux"
 )

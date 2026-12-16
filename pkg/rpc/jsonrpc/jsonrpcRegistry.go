@@ -22,6 +22,7 @@ import (
 	"goto/pkg/rpc"
 	"goto/pkg/rpc/grpc"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
 	"net/http"
 	"strings"
@@ -142,7 +143,7 @@ func (jr *JSONRPCServiceRegistry) GetServiceTracker(port int, name string) *rpc.
 // methods are derived from their names. The name of a method defaults to its key.
 func (jr *JSONRPCServiceRegistry) NewJSONRPCService(body io.ReadCloser) (*JSONRPCService, error) {
 	service := &JSONRPCService{}
-	if err := util.ReadJsonPayloadFromBody(body, service); err != nil {
+	if err := payload.ReadJsonPayloadFromBody(body, service); err != nil {
 		return nil, err
 	} else if service.Name == "" {
 		return nil, fmt.Errorf("No name")

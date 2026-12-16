@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"io"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +63,17 @@ type StatusConfig struct {
 type StatusManager struct {
 	PortStatus map[int][]*StatusConfig
 	lock       sync.RWMutex
+}
+
+// TheStatusManager holds the statuses that are forced for the requests of the HTTP and gRPC servers, and is the one
+// that the response status API of the server configures.
+var TheStatusManager = NewStatusManager()
+
+// IsForcedStatus tells if a status is forced for the request, for a limited number of times or forever. It only looks,
+// as the status is counted when the response status is applied.
+func IsForcedStatus(r *http.Request) bool {
+	port := util.GetRequestOrListenerPortNum(r)
+	return TheStatusManager.HasStatusFor(port, r.RequestURI, r.Header, r.Method)
 }
 
 // NewStatusManager creates a status manager with no configured statuses.
@@ -117,7 +130,7 @@ func (s *StatusManager) Clear(port int, uriExact, uriPrefix string) {
 // ParseStatusConfig reads a status config from a JSON body.
 func (s *StatusManager) ParseStatusConfig(body io.Reader) (sc *StatusConfig, err error) {
 	sc = &StatusConfig{}
-	if err = util.ReadJsonPayloadFromBody(body, sc); err != nil {
+	if err = payload.ReadJsonPayloadFromBody(body, sc); err != nil {
 		return nil, err
 	}
 	return sc, nil

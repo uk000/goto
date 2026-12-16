@@ -24,9 +24,10 @@ import (
 	"goto/pkg/server/catchall"
 	"goto/pkg/server/intercept"
 	"goto/pkg/server/middleware"
-	"goto/pkg/server/response/status"
 	gototls "goto/pkg/tls"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
+	"goto/pkg/util/status"
 	"log"
 	"maps"
 	"net/http"
@@ -309,16 +310,16 @@ func (p *Proxy) processPayload(rc *RequestContext, responses UpstreamResults) {
 					for _, resp := range responses {
 						if rc.parseJson {
 							if json, ok := util.JSONFromJSONText(resp.PayloadText); ok {
-								util.WriteJsonOrYAMLPayload(rc.w, json, rc.yaml)
+								payload.WriteJsonOrYAMLPayload(rc.w, json, rc.yaml)
 								break
 							}
 						} else if rc.parseYaml {
-							if yaml, err := util.JsonOrYamlFromText(resp.PayloadText); err == nil {
-								util.WriteJsonOrYAMLPayload(rc.w, yaml, true)
+							if yaml, err := payload.JsonOrYamlFromText(resp.PayloadText); err == nil {
+								payload.WriteJsonOrYAMLPayload(rc.w, yaml, true)
 								break
 							}
 						}
-						util.WriteJsonOrYAMLPayload(rc.w, resp.PayloadText, false)
+						payload.WriteJsonOrYAMLPayload(rc.w, resp.PayloadText, false)
 						break
 					}
 					break
@@ -326,7 +327,7 @@ func (p *Proxy) processPayload(rc *RequestContext, responses UpstreamResults) {
 				break
 			}
 		} else {
-			util.WriteJsonOrYAMLPayload(rc.w, responses, rc.yaml)
+			payload.WriteJsonOrYAMLPayload(rc.w, responses, rc.yaml)
 		}
 	} else {
 		fmt.Fprintln(rc.w, "No Response")

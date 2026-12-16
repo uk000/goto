@@ -32,6 +32,7 @@ import (
 	gototls "goto/pkg/tls"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"net"
 	"net/http"
@@ -582,7 +583,7 @@ func splitHead(response []byte) (map[string][]string, []byte) {
 func invokeUDP(w http.ResponseWriter, r *http.Request) {
 	rs := util.GetRequestStore(r)
 	call := &CallSpec{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, call)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r.Body, call)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		msg := fmt.Sprintf("[UDP Client] Failed to parse call spec with error: %s", err.Error())
@@ -616,10 +617,10 @@ func invokeUDP(w http.ResponseWriter, r *http.Request) {
 	if util.IsAcceptJSON(r) {
 		w.Header().Add(constants.HeaderContentType, constants.ContentTypeJSON)
 		w.WriteHeader(callResults.Status())
-		util.WriteJson(w, callResults)
+		payload.WriteJson(w, callResults)
 	} else {
 		w.Header().Add(constants.HeaderContentType, constants.ContentTypeYAML)
 		w.WriteHeader(callResults.Status())
-		util.WriteYaml(w, callResults)
+		payload.WriteYaml(w, callResults)
 	}
 }

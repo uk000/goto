@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"goto/pkg/transport"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"log"
 	"net"
 	"net/http"
@@ -39,7 +40,7 @@ func invokePeerAPI(pod *Pod, method, uri string, headers http.Header, payload []
 			defer resp.Body.Close()
 			if util.IsJSONContentType(resp.Header) {
 				data = map[string]interface{}{}
-				if err := util.ReadJsonPayloadFromBody(resp.Body, &data); err != nil {
+				if err := payloadutil.ReadJsonPayloadFromBody(resp.Body, &data); err != nil {
 					fmt.Println(err.Error())
 				}
 			} else {

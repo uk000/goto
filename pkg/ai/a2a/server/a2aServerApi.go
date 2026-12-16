@@ -22,8 +22,9 @@ import (
 	"goto/pkg/ai/registry"
 	"goto/pkg/constants"
 	"goto/pkg/server/middleware"
-	"goto/pkg/server/response/status"
 	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
+	"goto/pkg/util/status"
 	"io"
 	"net/http"
 	"strconv"
@@ -77,25 +78,25 @@ func setRoutes(r *mux.Router) {
 
 // getRegistryAgents reports the agents of the registry, which has the agents by name and port.
 func getRegistryAgents(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonOrYAMLPayload(w, registry.TheAgentRegistry.Agents, util.IsAcceptYAML(r))
+	payloadutil.WriteJsonOrYAMLPayload(w, registry.TheAgentRegistry.Agents, util.IsAcceptYAML(r))
 	util.AddLogMessage("All agents sent", r)
 }
 
 // getAllServerAgents reports the servers of all ports, with their agents.
 func getAllServerAgents(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonOrYAMLPayload(w, snapshotServers(), util.IsAcceptYAML(r))
+	payloadutil.WriteJsonOrYAMLPayload(w, snapshotServers(), util.IsAcceptYAML(r))
 	util.AddLogMessage("Details sent for all agents", r)
 }
 
 // getAgentNames reports the names of the agents and their delegates on the port of the request.
 func getAgentNames(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonOrYAMLPayload(w, GetAgentNames(util.GetRequestOrListenerPortNum(r)), util.IsAcceptYAML(r))
+	payloadutil.WriteJsonOrYAMLPayload(w, GetAgentNames(util.GetRequestOrListenerPortNum(r)), util.IsAcceptYAML(r))
 	util.AddLogMessage("Names sent for all agents and delegates", r)
 }
 
 // getAllAgentNames reports the names of the agents and their delegates on all ports.
 func getAllAgentNames(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonOrYAMLPayload(w, GetAgentNames(0), util.IsAcceptYAML(r))
+	payloadutil.WriteJsonOrYAMLPayload(w, GetAgentNames(0), util.IsAcceptYAML(r))
 	util.AddLogMessage("Names sent for all agents and delegates", r)
 }
 
@@ -110,7 +111,7 @@ func getAgent(w http.ResponseWriter, r *http.Request) {
 		msg = fmt.Sprintf("Bad agent [%s]", name)
 		fmt.Fprintln(w, msg)
 	} else {
-		util.WriteJsonOrYAMLPayload(w, agent, util.IsAcceptYAML(r))
+		payloadutil.WriteJsonOrYAMLPayload(w, agent, util.IsAcceptYAML(r))
 		msg = fmt.Sprintf("Details sent for agent [%s]", name)
 	}
 	util.AddLogMessage(msg, r)
@@ -150,11 +151,11 @@ func getAgentDelegates(kind delegatesKind) http.HandlerFunc {
 					w.WriteHeader(http.StatusBadRequest)
 					msg = fmt.Sprintf("No Tool delegate [%s] for agent [%s]", delegate, name)
 				} else {
-					util.WriteJsonOrYAMLPayload(w, d, yaml)
+					payloadutil.WriteJsonOrYAMLPayload(w, d, yaml)
 					msg = fmt.Sprintf("Delegate Tool [%s] sent for agent [%s]", delegate, name)
 				}
 			} else {
-				util.WriteJsonOrYAMLPayload(w, agent.Config.Delegates.Tools, yaml)
+				payloadutil.WriteJsonOrYAMLPayload(w, agent.Config.Delegates.Tools, yaml)
 				msg = fmt.Sprintf("Delegate Tools sent for agent [%s]", name)
 			}
 		} else if kind == delegatesAgents {
@@ -167,15 +168,15 @@ func getAgentDelegates(kind delegatesKind) http.HandlerFunc {
 					w.WriteHeader(http.StatusBadRequest)
 					msg = fmt.Sprintf("No Agents delegate [%s] for agent [%s]", delegate, name)
 				} else {
-					util.WriteJsonOrYAMLPayload(w, d, yaml)
+					payloadutil.WriteJsonOrYAMLPayload(w, d, yaml)
 					msg = fmt.Sprintf("Delegate Agents [%s] sent for agent [%s]", delegate, name)
 				}
 			} else {
-				util.WriteJsonOrYAMLPayload(w, agent.Config.Delegates.Agents, yaml)
+				payloadutil.WriteJsonOrYAMLPayload(w, agent.Config.Delegates.Agents, yaml)
 				msg = fmt.Sprintf("Delegate Agents sent for agent [%s]", name)
 			}
 		} else {
-			util.WriteJsonOrYAMLPayload(w, agent.Config.Delegates, yaml)
+			payloadutil.WriteJsonOrYAMLPayload(w, agent.Config.Delegates, yaml)
 			msg = fmt.Sprintf("Delegates sent for agent [%s]", name)
 		}
 		if w.Header().Get(constants.HeaderContentType) == "" {
@@ -187,7 +188,7 @@ func getAgentDelegates(kind delegatesKind) http.HandlerFunc {
 
 // getServers reports the A2A servers of all ports.
 func getServers(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonOrYAMLPayload(w, snapshotServers(), util.IsAcceptYAML(r))
+	payloadutil.WriteJsonOrYAMLPayload(w, snapshotServers(), util.IsAcceptYAML(r))
 	util.AddLogMessage("All A2A servers reported", r)
 }
 
@@ -196,7 +197,7 @@ func addAgents(w http.ResponseWriter, r *http.Request) {
 	msg := ""
 	port := util.GetRequestOrListenerPortNum(r)
 	agents := []*model.Agent{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, &agents)
+	err := payloadutil.ReadJsonOrYamlPayloadFromBody(r.Body, &agents)
 	if err != nil || len(agents) == 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		if err != nil {
@@ -286,7 +287,7 @@ func configureStatus(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, msg)
 	} else {
 		msg = fmt.Sprintf("Parsed status config: %s", sc.Log("A2A", port))
-		util.WriteJsonPayload(w, sc)
+		payloadutil.WriteJsonPayload(w, sc)
 	}
 	util.AddLogMessage(msg, r)
 }
@@ -350,7 +351,7 @@ func clearStatus(w http.ResponseWriter, r *http.Request) {
 
 // getStatuses reports the statuses that are set.
 func getStatuses(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, statusManager.Snapshot())
+	payloadutil.WriteJsonPayload(w, statusManager.Snapshot())
 	util.AddLogMessage("Delivered statuses", r)
 }
 

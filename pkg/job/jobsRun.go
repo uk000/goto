@@ -19,7 +19,7 @@ package job
 import (
 	"fmt"
 	"goto/pkg/invocation"
-	"goto/pkg/util"
+	payloadutil "goto/pkg/util/payload"
 	"log"
 	"time"
 
@@ -210,7 +210,7 @@ func (jm *JobManager) executeJobRun(job *Job, jobRun *JobRunContext) {
 			}
 		}
 		if job.httpTask != nil && len(job.httpTask.Transforms) > 0 {
-			payload = []byte(util.TransformPayload(string(payload), job.httpTask.Transforms, false))
+			payload = []byte(payloadutil.TransformPayload(string(payload), job.httpTask.Transforms, false))
 		}
 		jm.runJobWithInput(finishTrigger.Name, nil, payload)
 	}

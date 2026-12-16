@@ -30,6 +30,7 @@ import (
 	"goto/pkg/global"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 )
 
 type PrometheusMetrics struct {
@@ -375,7 +376,7 @@ func clearStats(w http.ResponseWriter, r *http.Request) {
 
 // getStats reports a snapshot of the server stats as JSON.
 func getStats(w http.ResponseWriter, r *http.Request) {
-	util.WriteJsonPayload(w, serverStats.snapshot())
+	payload.WriteJsonPayload(w, serverStats.snapshot())
 }
 
 // setRoutes registers the /metrics and /stats routes for reporting and clearing metrics and stats.

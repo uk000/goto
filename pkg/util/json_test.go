@@ -42,9 +42,6 @@ func TestJSONArrayItemsKeepTheirValues(t *testing.T) {
 		if b, err := json.Marshal(item); err != nil || string(b) != want[i] {
 			t.Errorf("item %d: json.Marshal() = %s, %v, want %s", i, b, err, want[i])
 		}
-		if got := string(ToJSONBytes(item)); got != want[i] {
-			t.Errorf("item %d: ToJSONBytes() = %s, want %s", i, got, want[i])
-		}
 	}
 }
 

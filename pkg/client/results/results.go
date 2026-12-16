@@ -24,6 +24,7 @@ import (
 	"goto/pkg/invocation"
 	"goto/pkg/transport"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 	"reflect"
 	"strconv"
@@ -1158,7 +1159,7 @@ func lockInvocationRegistryLocker(invocationIndex uint32) {
 		url := fmt.Sprintf("%s/registry/peers/%s/%s/locker/lock/%s_%d", global.Self.RegistryURL,
 			global.Self.Name, global.Self.Address, LockerClientKey, invocationIndex)
 		if resp, err := registryClient.HTTP().Post(url, ContentTypeJSON, nil); err == nil {
-			util.CloseResponse(resp)
+			payload.CloseResponse(resp)
 		}
 	}
 }
@@ -1169,7 +1170,7 @@ func sendResultToRegistry(keys []string, data interface{}) {
 		url := fmt.Sprintf("%s/registry/peers/%s/%s/locker/store/%s", global.Self.RegistryURL, global.Self.Name, global.Self.Address, strings.Join(keys, ","))
 		if resp, err := registryClient.HTTP().Post(url, ContentTypeJSON,
 			strings.NewReader(util.ToJSONText(data))); err == nil {
-			util.CloseResponse(resp)
+			payload.CloseResponse(resp)
 		}
 	}
 }

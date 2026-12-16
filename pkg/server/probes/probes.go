@@ -23,6 +23,7 @@ import (
 	"goto/pkg/metrics"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strings"
 	"sync"
@@ -167,7 +168,7 @@ func setProbeStatus(w http.ResponseWriter, r *http.Request) {
 func getProbes(w http.ResponseWriter, r *http.Request) {
 	pp := initPortProbes(r)
 	pp.lock.RLock()
-	util.WriteJsonPayload(w, pp)
+	payload.WriteJsonPayload(w, pp)
 	pp.lock.RUnlock()
 	util.AddLogMessage("Reporting probe counts", r)
 }

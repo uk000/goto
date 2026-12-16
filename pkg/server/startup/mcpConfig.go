@@ -22,7 +22,7 @@ import (
 	mcpclient "goto/pkg/ai/mcp/client"
 	mcpserver "goto/pkg/ai/mcp/server"
 	"goto/pkg/types"
-	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"log"
 )
 
@@ -85,21 +85,21 @@ func loadMCP(mcp *ctl.MCP) {
 			log.Printf("[*** ERROR ***] MCP server [%s] on port [%d] was not added\n", s.Server.Name, s.Server.Port)
 			continue
 		}
-		addComponents("tools", server, len(s.Tools), util.ToJSONBytes(s.Tools))
-		addComponents("prompts", server, len(s.Prompts), util.ToJSONBytes(s.Prompts))
-		addComponents("resources", server, len(s.Resources), util.ToJSONBytes(s.Resources))
-		addComponents("templates", server, len(s.Templates), util.ToJSONBytes(s.Templates))
+		addComponents("tools", server, len(s.Tools), payload.ToJSONBytes(s.Tools))
+		addComponents("prompts", server, len(s.Prompts), payload.ToJSONBytes(s.Prompts))
+		addComponents("resources", server, len(s.Resources), payload.ToJSONBytes(s.Resources))
+		addComponents("templates", server, len(s.Templates), payload.ToJSONBytes(s.Templates))
 
 		if s.Payloads != nil {
 			sps := s.Payloads.Server
 			if sps != nil {
 				if sps.Completions != nil {
 					delayMin, delayMax, delayCount, _ := types.ParseDurationRange(sps.Completions.Delay)
-					count := server.AddCompletionPayload("ref/prompt", util.ToJSONBytes(sps.Completions.List), delayMin, delayMax, delayCount)
+					count := server.AddCompletionPayload("ref/prompt", payload.ToJSONBytes(sps.Completions.List), delayMin, delayMax, delayCount)
 					log.Printf("Set completion payload (count [%d]) for server [%s] on port [%d]\n", count, server.Name, server.Port)
 				}
 				for _, tp := range sps.ToolPayloads {
-					if err := server.AddPayload(tp.Name, "tools", util.ToJSONBytes(tp.Payload), true, false, 0, 0, 0, 0); err != nil {
+					if err := server.AddPayload(tp.Name, "tools", payload.ToJSONBytes(tp.Payload), true, false, 0, 0, 0, 0); err != nil {
 						log.Printf("Failed to set payload for tool [%s] in MCP server [%s] on port [%d] with error [%s]\n", tp.Name, server.Name, server.Port, err.Error())
 					} else {
 						log.Printf("Set payload for tool [%s] in MCP server [%s] on port [%d]\n", tp.Name, server.Name, server.Port)
@@ -110,7 +110,7 @@ func loadMCP(mcp *ctl.MCP) {
 						continue
 					}
 					delayMin, delayMax, delayCount, _ := types.ParseDurationRange(sp.Payload.Delay)
-					if err := server.AddPayload(sp.Name, "tools", util.ToJSONBytes(sp.Payload.Data), true, true, sp.Payload.Count, delayMin, delayMax, delayCount); err != nil {
+					if err := server.AddPayload(sp.Name, "tools", payload.ToJSONBytes(sp.Payload.Data), true, true, sp.Payload.Count, delayMin, delayMax, delayCount); err != nil {
 						log.Printf("[*** ERROR ***] Failed to set stream payload for tool [%s] in MCP server [%s] on port [%d] with error [%s]\n", sp.Name, server.Name, server.Port, err.Error())
 					} else {
 						log.Printf("Set stream payload for tool [%s] in MCP server [%s] on port [%d]\n", sp.Name, server.Name, server.Port)
@@ -120,21 +120,21 @@ func loadMCP(mcp *ctl.MCP) {
 			spc := s.Payloads.Client
 			if spc != nil {
 				if spc.Elicit != nil {
-					if err := mcpclient.AddPayload(server.Name, "elicit", util.ToJSONBytes(spc.Elicit)); err != nil {
+					if err := mcpclient.AddPayload(server.Name, "elicit", payload.ToJSONBytes(spc.Elicit)); err != nil {
 						log.Printf("[*** ERROR ***] Failed to set client elicit payload in MCP server [%s] on port [%d] with error [%s]\n", server.Name, server.Port, err.Error())
 					} else {
 						log.Printf("Client elicit payload added for MCP server [%s] on port [%d]\n", server.Name, server.Port)
 					}
 				}
 				if spc.Sample != nil {
-					if err := mcpclient.AddPayload(server.Name, "sample", util.ToJSONBytes(spc.Sample)); err != nil {
+					if err := mcpclient.AddPayload(server.Name, "sample", payload.ToJSONBytes(spc.Sample)); err != nil {
 						log.Printf("[*** ERROR ***] Failed to set client sample payload in MCP server [%s] on port [%d] with error [%s]\n", server.Name, server.Port, err.Error())
 					} else {
 						log.Printf("Client sample payload added for MCP server [%s] on port [%d]\n", server.Name, server.Port)
 					}
 				}
 				if spc.Roots != nil {
-					if err := mcpclient.SetRoots(server.Name, util.ToJSONBytes(spc.Roots)); err != nil {
+					if err := mcpclient.SetRoots(server.Name, payload.ToJSONBytes(spc.Roots)); err != nil {
 						log.Printf("[*** ERROR ***] Failed to set client roots in MCP server [%s] on port [%d] with error [%s]\n", server.Name, server.Port, err.Error())
 					} else {
 						log.Printf("Client roots added for MCP server [%s] on port [%d]\n", server.Name, server.Port)

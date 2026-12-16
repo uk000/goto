@@ -322,7 +322,7 @@ func TestMiddlewareServesThePayloadOfATransform(t *testing.T) {
 	if rr.Body.String() == "next" || rr.Body.Len() == 0 {
 		t.Fatalf("response = %q, want the transform to answer", rr.Body.String())
 	}
-	// What the transform does to the request payload is done by util.TransformPayload, which returns a request payload
+	// What the transform does to the request payload is done by util/payload.TransformPayload, which returns a request payload
 	// that is valid JSON without applying the mappings (pkg/util/payloadUtil.go:167), so only the wiring is checked here.
 	decodeJSON(t, rr.Body.Bytes())
 	if got := e.traffic("POST", e.uri("/not-transformed"), `{"a":"x"}`).Body.String(); got != "next" {

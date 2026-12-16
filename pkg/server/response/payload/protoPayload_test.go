@@ -192,7 +192,7 @@ func TestProcessPreparesThePayload(t *testing.T) {
 		if tt.rp.ContentType != tt.wantType || tt.rp.IsBinary != tt.wantBinary || tt.rp.IsStream != tt.wantStream || tt.rp.IsJSON != tt.wantJSON {
 			t.Errorf("%s: payload = type %q, binary %v, stream %v, JSON %v", tt.name, tt.rp.ContentType, tt.rp.IsBinary, tt.rp.IsStream, tt.rp.IsJSON)
 		}
-		if tt.rp.RequestCapture == nil || tt.rp.RequestCapture.headerCaptureKeys == nil || tt.rp.RequestCapture.queryCaptureKeys == nil {
+		if tt.rp.RequestCapture == nil {
 			t.Errorf("%s: the capture is not prepared: %+v", tt.name, tt.rp.RequestCapture)
 		}
 	}
@@ -221,24 +221,49 @@ func TestProcessPreparesMatchesAndCaptures(t *testing.T) {
 	if err := rp.Process(); err != nil {
 		t.Fatal(err)
 	}
-	if match.URIPrefix != "/process-match/{id}" || match.uriRegexp == nil || match.router == nil || strings.Join(match.uriCaptureKeys, ",") != "id" {
+	if match.URIPrefix != "/process-match/{id}" || !match.HasURIRegexp() || strings.Join(match.URICaptureKeys(), ",") != "id" {
 		t.Errorf("the URI of the match is not prepared: %+v", match)
 	}
-	if len(match.headerValueMatches) != 1 || match.headerValueMatches["x-env"] != "prod" {
-		t.Errorf("header value matches = %v, want only x-env", match.headerValueMatches)
+	uri := "/process-match/7"
+	headers := func(env string) http.Header {
+		return http.Header{"X-Env": {env}, "X-User": {"u"}, "X-Any": {"anything"}}
 	}
-	if len(match.queryValueMatches) != 1 || match.queryValueMatches["mode"] != "fast" {
-		t.Errorf("query value matches = %v, want only mode", match.queryValueMatches)
+	queries := url.Values{"Mode": {"fast"}, "Who": {"w"}}
+	// only the headers and queries with a value are matched by it, the ones with a filler or "{}" take any value
+	if !match.Match(uri, headers("prod"), queries) || match.Match(uri, headers("dev"), queries) {
+		t.Errorf("the value of the header X-Env is not matched")
 	}
-	for _, k := range []string{"x-ref", "x-user"} {
-		if rp.RequestCapture.headerCaptureKeys[k] == nil {
-			t.Errorf("header capture keys = %v, want one for %s", rp.RequestCapture.headerCaptureKeys, k)
+	if match.Match(uri, headers("prod"), url.Values{"Mode": {"slow"}, "Who": {"w"}}) {
+		t.Errorf("the value of the query Mode is not matched")
+	}
+	if match.Match(uri, http.Header{"X-Env": {"prod"}, "X-Any": {"anything"}}, queries) {
+		t.Errorf("the header X-User is not required to be present")
+	}
+	// the headers and queries of the match with a filler are captured as the ones of the capture are
+	filled := rp.RequestCapture.FillPayload("{ref} {page} {user} {who}", http.Header{"X-Ref": {"ref-1"}, "X-User": {"jo"}}, url.Values{"page": {"p2"}, "who": {"me"}}, false, false)
+	if filled != "1 2 jo me" {
+		t.Errorf("filled payload = %q, want the captures of the capture and of the match", filled)
+	}
+}
+
+func TestProcessRefusesCapturesThatAreNotValidOrNotForResponses(t *testing.T) {
+	setupRoutes()
+	before := routeCount()
+	for name, capture := range map[string]*RequestCapture{
+		"header pattern": {Headers: map[string]string{"x-a": "a-{a}("}},
+		"body paths":     {BodyPaths: []string{"a={.a}"}},
+		"body regexes":   {BodyRegexes: map[string]string{"a": "a"}},
+	} {
+		rp := NewResponsePayload([]byte("x"), []*RequestMatch{NewRequestMatch("/process-bad-capture")}, capture, "text/plain", false, false, false, false)
+		var err error
+		if p := panics(func() { err = rp.Process() }); p != nil {
+			t.Errorf("%s: preparing the payload panicked: %v", name, p)
+		} else if err == nil {
+			t.Errorf("%s: the payload was prepared", name)
 		}
 	}
-	for _, k := range []string{"page", "who"} {
-		if rp.RequestCapture.queryCaptureKeys[k] == nil {
-			t.Errorf("query capture keys = %v, want one for %s", rp.RequestCapture.queryCaptureKeys, k)
-		}
+	if after := routeCount(); after != before {
+		t.Errorf("%d routes were registered for payloads that were refused", after-before)
 	}
 }
 
@@ -281,7 +306,7 @@ func TestRequestMatchMatchesURIHeadersAndQueries(t *testing.T) {
 	full := func() (string, http.Header, url.Values) {
 		return uri + "/sub?Mode=fast&Page=3", http.Header{"X-Env": {"prod"}, "X-Id": {"7"}}, url.Values{"Mode": {"fast"}, "Page": {"3"}}
 	}
-	if u, h, q := full(); !match.match(u, h, q) {
+	if u, h, q := full(); !match.Match(u, h, q) {
 		t.Errorf("the match does not match a request that has everything")
 	}
 	tests := []struct {
@@ -301,13 +326,13 @@ func TestRequestMatchMatchesURIHeadersAndQueries(t *testing.T) {
 		u, h, q := full()
 		if tt.change == nil {
 			h.Set("X-Env", "PROD")
-			if !match.match(u, h, q) {
+			if !match.Match(u, h, q) {
 				t.Errorf("%s: the value of a header is matched in any case", tt.name)
 			}
 			continue
 		}
 		tt.change(&u, h, q)
-		if match.match(u, h, q) {
+		if match.Match(u, h, q) {
 			t.Errorf("%s: matched", tt.name)
 		}
 	}
@@ -321,38 +346,11 @@ func TestRequestMatchWithoutHeadersOrQueriesMatchesTheURIOnly(t *testing.T) {
 	if err := rp.Process(); err != nil {
 		t.Fatal(err)
 	}
-	if !match.match(e.uri("/uri-only/x?a=b"), nil, nil) || match.match(e.uri("/elsewhere"), nil, nil) {
+	if !match.Match(e.uri("/uri-only/x?a=b"), nil, nil) || match.Match(e.uri("/elsewhere"), nil, nil) {
 		t.Errorf("a match with a URI only does not match by the URI")
 	}
-	if !(&RequestMatch{}).match("/anything", nil, nil) {
+	if !(&RequestMatch{}).Match("/anything", nil, nil) {
 		t.Errorf("a match with nothing in it does not match every request")
-	}
-}
-
-func TestMatchKV(t *testing.T) {
-	values := map[string]string{"x-env": "prod"}
-	tests := []struct {
-		name  string
-		key   string
-		value string
-		want  bool
-	}{
-		{"value", "x-env", "prod", true},
-		{"value in another case", "x-env", "PROD", true},
-		{"another value", "x-env", "dev", false},
-		{"key in another case", "X-Env", "prod", true},
-		{"key in another case with another value", "X-Env", "dev", false},
-		{"no value", "x-env", "", false},
-		{"key without a value to match", "x-other", "anything", true},
-		{"key without a value to match and no value", "x-other", "", false},
-	}
-	for _, tt := range tests {
-		if got := matchKV(tt.key, values, tt.value); got != tt.want {
-			t.Errorf("%s: matchKV(%q, %q) = %v, want %v", tt.name, tt.key, tt.value, got, tt.want)
-		}
-	}
-	if !matchKV("k", nil, "v") || matchKV("k", nil, "") {
-		t.Errorf("matchKV without value matches does not check that there is a value")
 	}
 }
 
@@ -944,19 +942,6 @@ func TestBodyPathsCanBeGivenInBothOrders(t *testing.T) {
 				t.Errorf("%q: paths = %v, want %v", tt.in, r.BodyPaths, tt.want)
 			}
 		}
-	}
-}
-
-func TestRequestCaptureNonNil(t *testing.T) {
-	rc := &RequestCapture{}
-	rc.NonNil()
-	if rc.headerCaptureKeys == nil || rc.queryCaptureKeys == nil {
-		t.Errorf("capture keys are not created: %+v", rc)
-	}
-	rc.headerCaptureKeys["h"] = nil
-	rc.NonNil()
-	if _, ok := rc.headerCaptureKeys["h"]; !ok {
-		t.Errorf("NonNil replaced the keys that exist")
 	}
 }
 

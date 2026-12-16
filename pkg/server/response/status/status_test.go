@@ -18,8 +18,6 @@ package status
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -34,6 +32,7 @@ import (
 	"goto/pkg/server/intercept"
 	"goto/pkg/server/request/uri"
 	"goto/pkg/util"
+	statusutil "goto/pkg/util/status"
 
 	"github.com/gorilla/mux"
 )
@@ -76,7 +75,7 @@ func newTestServer(t *testing.T) *testServer {
 		statusLock.Lock()
 		delete(portStatusMap, strconv.Itoa(s.port))
 		statusLock.Unlock()
-		TheStatusManager.Clear(s.port, "", "")
+		statusutil.TheStatusManager.Clear(s.port, "", "")
 	})
 	return s
 }
@@ -99,7 +98,7 @@ func (s *testServer) configure(t *testing.T, method, target string) {
 }
 
 func (s *testServer) forceStatus(status int) {
-	TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{status}, -1, true)
+	statusutil.TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{status}, -1, true)
 }
 
 type served struct {
@@ -256,7 +255,7 @@ func TestForcedStatusRemainingHeader(t *testing.T) {
 	})
 	t.Run("with a count", func(t *testing.T) {
 		s := newTestServer(t)
-		TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{503}, 3, true)
+		statusutil.TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{503}, 3, true)
 		want := []struct {
 			status, remaining string
 			remainingSent     bool
@@ -282,7 +281,7 @@ func TestForcedStatusRemainingHeader(t *testing.T) {
 
 func TestForcedStatusIsNotUsedUpByRequestsWithURIStatus(t *testing.T) {
 	s := newTestServer(t)
-	TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{503}, 2, true)
+	statusutil.TheStatusManager.SetStatusFor(s.port, "", "", "", "", nil, []int{503}, 2, true)
 	s.configure(t, "POST", "/uri/set/status=418?uri=/plain")
 	for i := 0; i < 5; i++ {
 		s.serve("/plain")
@@ -356,49 +355,6 @@ func TestResponsesAreCountedWhateverWayTheirStatusIsConfigured(t *testing.T) {
 	s.expectCounts(t, map[int]int{503: 2, 502: 2, 429: 1, 409: 2, 500: 4})
 }
 
-// A status that was set for a URI, or a prefix, and is used up must not keep the statuses that are set after it from
-// applying to that URI. Used up, it is as if it was not set.
-func TestUsedUpStatusDoesNotShadowLaterStatuses(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/once", "", "", "", nil, []int{429}, 1, true)
-	TheStatusManager.SetStatusFor(port, "", "/pre", "", "", nil, []int{502}, 2, true)
-	TheStatusManager.SetStatusFor(port, "", "", "", "", nil, []int{500}, -1, true)
-
-	for _, tt := range []struct {
-		uri        string
-		wantStatus int
-		wantTimes  int
-	}{
-		{"/once", 429, 0},
-		{"/once", 500, -1}, // used up, so the status for all requests applies
-		{"/once", 500, -1},
-		{"/pre/a", 502, 1},
-		{"/pre/b", 502, 0},
-		{"/pre/c", 500, -1},
-		{"/other", 500, -1},
-	} {
-		if status, times := TheStatusManager.GetStatusFor(port, tt.uri, nil, "GET"); status != tt.wantStatus || times != tt.wantTimes {
-			t.Errorf("GetStatusFor(%s) = (%d, %d), want (%d, %d)", tt.uri, status, times, tt.wantStatus, tt.wantTimes)
-		}
-	}
-}
-
-func TestUsedUpStatusLeavesRequestsWithoutAnyOtherStatusAlone(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/once", "", "", "", nil, []int{429}, 1, true)
-
-	if status, _ := TheStatusManager.GetStatusFor(port, "/once", nil, "GET"); status != 429 {
-		t.Fatalf("first use = %d, want 429", status)
-	}
-	if status, times := TheStatusManager.GetStatusFor(port, "/once", nil, "GET"); status != 0 || times != 0 {
-		t.Errorf("after it was used up = (%d, %d), want no status", status, times)
-	}
-}
-
 // A status that was set to 0 for a URI still matches its requests, so the status that is set for all requests does not
 // apply to them. That is not the same as a status that is used up, which is passed over.
 func TestURIThatWasSetToStatusZeroKeepsMatchingItsRequests(t *testing.T) {
@@ -423,84 +379,6 @@ func TestResponsesAreCountedAfterAStatusIsUsedUp(t *testing.T) {
 	}
 	expectCodes(t, codes, 502, 502, 500, 500, 500)
 	s.expectCounts(t, map[int]int{502: 2, 500: 3})
-}
-
-// Every use of a status is counted once, however many requests ask for it at the same time, and the requests that
-// come after it was used up get the status that follows.
-func TestConcurrentUseOfALimitedStatusIsExact(t *testing.T) {
-	const workers, rounds, limit = 8, 200, 300
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/limited", "", "", "", nil, []int{429}, limit, true)
-	TheStatusManager.SetStatusFor(port, "", "", "", "", nil, []int{500}, -1, true)
-
-	var limited, fallback, unexpected atomic.Int64
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < rounds; i++ {
-				switch status, _ := TheStatusManager.GetStatusFor(port, "/limited", nil, "GET"); status {
-				case 429:
-					limited.Add(1)
-				case 500:
-					fallback.Add(1)
-				default:
-					unexpected.Add(1)
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	if limited.Load() != limit || fallback.Load() != workers*rounds-limit || unexpected.Load() != 0 {
-		t.Errorf("limited status used %d times, status for all requests %d times, other %d times; want %d, %d, 0",
-			limited.Load(), fallback.Load(), unexpected.Load(), limit, workers*rounds-limit)
-	}
-}
-
-// Statuses are set and cleared while requests are using them.
-func TestConcurrentUseWhileStatusesChange(t *testing.T) {
-	const workers, rounds = 8, 300
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-
-	var unexpected atomic.Int64
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			uri := "/uri" + strconv.Itoa(w%3)
-			for i := 0; i < rounds; i++ {
-				switch status, _ := TheStatusManager.GetStatusFor(port, uri, nil, "GET"); status {
-				case 0, 429, 500, 502:
-				default:
-					unexpected.Add(1)
-				}
-			}
-		}(w)
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < rounds; i++ {
-			uri := "/uri" + strconv.Itoa(i%3)
-			TheStatusManager.SetStatusFor(port, uri, "", "", "", nil, []int{429}, 1+i%5, true)
-			TheStatusManager.SetStatusFor(port, "", "/uri", "", "", nil, []int{502}, -1, true)
-			TheStatusManager.SetStatusFor(port, "", "", "", "", nil, []int{500}, -1, true)
-			TheStatusManager.SetStatusFor(port, uri, "", "", "", nil, []int{0}, -1, true)
-			if i%7 == 0 {
-				TheStatusManager.Clear(port, uri, "")
-			}
-		}
-	}()
-	wg.Wait()
-	if unexpected.Load() != 0 {
-		t.Errorf("%d requests got a status that was never set", unexpected.Load())
-	}
 }
 
 // The APIs that report the statuses, or that return what they have just set, run while requests use the statuses and
@@ -572,64 +450,6 @@ func TestReportingStatusesWhileTheyAreUsed(t *testing.T) {
 	wg.Wait()
 	if badReports.Load() != 0 {
 		t.Errorf("%d calls of the status APIs failed or reported nothing", badReports.Load())
-	}
-}
-
-// What the manager returns, or reports, is a copy: it does not change as requests use the statuses, which would
-// have the readers race with them.
-func TestReturnedStatusConfigsAreSnapshots(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-
-	set := TheStatusManager.SetStatusFor(port, "/foo", "", "", "", nil, []int{429}, 3, true)
-	TheStatusManager.GetStatusFor(port, "/foo", nil, "GET")
-	TheStatusManager.GetStatusFor(port, "/foo", nil, "GET")
-	if set.Times != 3 {
-		t.Errorf("config returned by SetStatusFor has Times %d, want 3 as it was set", set.Times)
-	}
-	snapshot := TheStatusManager.Snapshot()[port]
-	if len(snapshot) != 1 || snapshot[0].Times != 1 {
-		t.Fatalf("snapshot = %+v, want the one config with 1 use left", snapshot)
-	}
-	TheStatusManager.GetStatusFor(port, "/foo", nil, "GET")
-	if snapshot[0].Times != 1 {
-		t.Errorf("snapshot has Times %d after a use, want it to stay 1", snapshot[0].Times)
-	}
-	if status, _ := TheStatusManager.GetStatusFor(port, "/foo", nil, "GET"); status != 0 {
-		t.Errorf("status = %d after all uses, want none", status)
-	}
-
-	config := &StatusConfig{Statuses: []int{418}, Times: 2, Match: &StatusMatch{URIMatch: &StatusURIMatch{Exact: "/cfg"}}}
-	if err := TheStatusManager.ApplyStatusConfig(port, config); err != nil {
-		t.Fatal(err)
-	}
-	if status, _ := TheStatusManager.GetStatusFor(port, "/cfg", nil, "GET"); status != 418 {
-		t.Errorf("status of the applied config = %d, want 418", status)
-	}
-	if config.Times != 2 {
-		t.Errorf("config that was applied has Times %d, want it to be left as it was given: the manager keeps a copy", config.Times)
-	}
-}
-
-func TestSnapshotKeepsTheShapeOfTheReport(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	// Setting a status to 0 for a config that exists empties its statuses.
-	TheStatusManager.SetStatusFor(port, "/foo", "", "", "", nil, []int{429}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/foo", "", "", "", nil, []int{0}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/bar", "", "", "", nil, []int{418, 503}, 2, true)
-
-	data, err := json.Marshal(TheStatusManager.Snapshot()[port])
-	if err != nil {
-		t.Fatal(err)
-	}
-	report := string(data)
-	for _, want := range []string{`"statuses":[]`, `"statuses":[418,503]`, `"times":2`, `"exact":"/foo"`} {
-		if !strings.Contains(report, want) {
-			t.Errorf("report %s does not contain %s", report, want)
-		}
 	}
 }
 
@@ -751,48 +571,6 @@ func TestStatusZeroForAllRequestsDoesNotShadowLaterStatuses(t *testing.T) {
 	expectCodes(t, codes, 418, 503)
 }
 
-// Statuses of more specific requests keep the order that they were set in, and the first that was set applies.
-func TestStatusesOfURIsKeepTheOrderTheyWereSetIn(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "", "/api", "", "", nil, []int{503}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/api/x", "", "", "", nil, []int{418}, -1, true)
-	if status, _ := TheStatusManager.GetStatusFor(port, "/api/x", nil, "GET"); status != 503 {
-		t.Errorf("/api/x = %d, want 503 from the prefix that was set first", status)
-	}
-	if status, _ := TheStatusManager.GetStatusFor(port, "/api/y", nil, "GET"); status != 503 {
-		t.Errorf("/api/y = %d, want 503", status)
-	}
-}
-
-func TestPeekingAtStatusDoesNotUseItUp(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/limited", "", "", "", nil, []int{503}, 2, true)
-	for i := 0; i < 10; i++ {
-		if status, times := TheStatusManager.PeekStatusFor(port, "/limited", nil, "GET"); status != 503 || times != 2 {
-			t.Fatalf("peek %d = (%d, %d), want (503, 2)", i, status, times)
-		}
-		if !TheStatusManager.HasStatusFor(port, "/limited", nil, "GET") {
-			t.Fatalf("peek %d: status not reported as forced", i)
-		}
-	}
-	if TheStatusManager.HasStatusFor(port, "/other", nil, "GET") {
-		t.Errorf("status reported as forced for a URI that has none")
-	}
-	if status, times := TheStatusManager.GetStatusFor(port, "/limited", nil, "GET"); status != 503 || times != 1 {
-		t.Errorf("first use = (%d, %d), want (503, 1)", status, times)
-	}
-	if status, times := TheStatusManager.GetStatusFor(port, "/limited", nil, "GET"); status != 503 || times != 0 {
-		t.Errorf("second use = (%d, %d), want (503, 0)", status, times)
-	}
-	if TheStatusManager.HasStatusFor(port, "/limited", nil, "GET") {
-		t.Errorf("status reported as forced after it was used up")
-	}
-}
-
 func TestIsForcedStatusDoesNotUseUpTheStatus(t *testing.T) {
 	for name, tt := range map[string]struct {
 		set        string
@@ -811,7 +589,7 @@ func TestIsForcedStatusDoesNotUseUpTheStatus(t *testing.T) {
 			for range tt.wantCodes {
 				p := s.prepare("/foo")
 				// What the proxies do before they decide to send the request on.
-				forced = append(forced, IsForcedStatus(p.req), IsForcedStatus(p.req))
+				forced = append(forced, statusutil.IsForcedStatus(p.req), statusutil.IsForcedStatus(p.req))
 				codes = append(codes, s.run(p).rr.Code)
 			}
 			for i, want := range tt.wantForced {
@@ -840,52 +618,6 @@ func TestStatusURIDoesNotUseUpForcedStatus(t *testing.T) {
 	expectCodes(t, codes, 503, 503, 200, 200)
 }
 
-func applyConfig(t *testing.T, port int, body string) {
-	t.Helper()
-	if _, err := TheStatusManager.ParseAndApplyStatusConfig(port, strings.NewReader(body)); err != nil {
-		t.Fatalf("applying %s: %v", body, err)
-	}
-}
-
-func TestStatusConfigOfMethodsAppliesToThoseMethodsOnly(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	applyConfig(t, port, `{"statuses":[503],"match":{"methods":["post","PUT"]}}`)
-	for _, tt := range []struct {
-		method string
-		want   int
-	}{
-		{"POST", 503}, {"put", 503}, {"GET", 0}, {"DELETE", 0},
-		{"", 503}, // the method is not known, e.g. for gRPC and for reporting
-	} {
-		if status, _ := TheStatusManager.GetStatusFor(port, "/foo", nil, tt.method); status != tt.want {
-			t.Errorf("method %q = %d, want %d", tt.method, status, tt.want)
-		}
-	}
-}
-
-func TestStatusConfigOfURIRegex(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	applyConfig(t, port, `{"statuses":[503],"match":{"uri":{"regex":"^/API/v[0-9]+/"}}}`)
-	applyConfig(t, port, `{"statuses":[418],"match":{"uri":{"regex":"^/internal/","not":true}}}`)
-	for uri, want := range map[string]int{
-		"/api/v2/users": 503, // matched in any case
-		"/Api/V10/x":    503,
-		"/api/users":    418,
-		"/internal/x":   0,
-	} {
-		if status, _ := TheStatusManager.GetStatusFor(port, uri, nil, "GET"); status != want {
-			t.Errorf("%s = %d, want %d", uri, status, want)
-		}
-	}
-	if _, err := TheStatusManager.ParseAndApplyStatusConfig(port, strings.NewReader(`{"statuses":[503],"match":{"uri":{"regex":"("}}}`)); err == nil {
-		t.Errorf("invalid regex was accepted")
-	}
-}
-
 // Clearing the status of a URI removes whatever was set for it, however it was set: for the exact URI or as a prefix,
 // and with or without a header or a method to match.
 func TestClearStatusOfURIRemovesWhatWasSetForIt(t *testing.T) {
@@ -912,122 +644,6 @@ func TestClearStatusOfURIRemovesWhatWasSetForIt(t *testing.T) {
 				t.Errorf("status of another URI = %d after clear, want it kept at 418", code)
 			}
 		})
-	}
-}
-
-func TestClearStatusOfURIRemovesConfigsThatMatchHeaders(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/svc", "/svc", "x-env", "dev", []string{"POST"}, []int{503}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/svc", "/svc", "x-env", "", []string{"POST"}, []int{502}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/svc", "/svc", "x-env", "", []string{"POST"}, []int{504}, -1, false)
-	TheStatusManager.SetStatusFor(port, "/svc", "/svc", "", "", []string{"POST"}, []int{500}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/svc2", "/svc2", "x-env", "dev", nil, []int{501}, -1, true)
-
-	TheStatusManager.Clear(port, "/svc", "/svc")
-	if status, _ := TheStatusManager.GetStatusFor(port, "/svc", map[string][]string{"X-Env": {"dev"}}, "POST"); status != 0 {
-		t.Errorf("status of the cleared URI = %d, want none", status)
-	}
-	if status, _ := TheStatusManager.GetStatusFor(port, "/svc", nil, "POST"); status != 0 {
-		t.Errorf("status of the cleared URI without the header = %d, want none", status)
-	}
-	if status, _ := TheStatusManager.GetStatusFor(port, "/svc2", map[string][]string{"X-Env": {"dev"}}, "GET"); status != 501 {
-		t.Errorf("status of another URI = %d, want it kept at 501", status)
-	}
-}
-
-func TestParseMethods(t *testing.T) {
-	for name, tt := range map[string]struct {
-		param string
-		def   []string
-		want  []string
-		ok    bool
-	}{
-		"empty uses the default":       {"", []string{"POST"}, []string{"POST"}, true},
-		"blank uses the default":       {"  ", []string{"POST"}, []string{"POST"}, true},
-		"empty without a default":      {"", nil, nil, true},
-		"one":                          {"get", []string{"POST"}, []string{"GET"}, true},
-		"several in any case":          {"get, Post ,DELETE", []string{"POST"}, []string{"GET", "POST", "DELETE"}, true},
-		"repeated":                     {"GET,get,GET", nil, []string{"GET"}, true},
-		"star is all methods":          {"*", []string{"POST"}, nil, true},
-		"any is all methods":           {"any", []string{"POST"}, nil, true},
-		"all is all methods":           {"ALL", []string{"POST"}, nil, true},
-		"star among others":            {"GET,*", []string{"POST"}, nil, true},
-		"trailing comma":               {"GET,", nil, []string{"GET"}, true},
-		"only commas":                  {",,", []string{"POST"}, nil, false},
-		"not a name":                   {"GET,P0ST", nil, nil, false},
-		"with a space inside":          {"GE T", nil, nil, false},
-		"with punctuation":             {"GET;POST", nil, nil, false},
-		"not even http method letters": {"GÉT", nil, nil, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got, ok := ParseMethods(tt.param, tt.def...)
-			if ok != tt.ok || !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("ParseMethods(%q, %v) = %v, %v; want %v, %v", tt.param, tt.def, got, ok, tt.want, tt.ok)
-			}
-		})
-	}
-}
-
-// A status that is set for some methods is a status of its own: setting one for GET doesn't change the one that was set
-// for POST of the same URI, and setting it again changes the one that it was.
-func TestStatusesOfDifferentMethodsOfAURIAreSeparate(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/m", "/m", "", "", []string{"POST"}, []int{502}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/m", "/m", "", "", []string{"GET"}, []int{503}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/m", "/m", "", "", []string{"get"}, []int{429}, 1, true)
-	if n := len(TheStatusManager.Snapshot()[port]); n != 2 {
-		t.Fatalf("%d statuses were set, want 2: one for POST and one for GET", n)
-	}
-	for _, tt := range []struct {
-		method string
-		want   int
-	}{
-		{"POST", 502}, {"GET", 429}, {"GET", 0}, {"DELETE", 0}, {"POST", 502},
-	} {
-		// The GET status was set again, for 1 request: 429 once, and then it is used up.
-		if status, _ := TheStatusManager.GetStatusFor(port, "/m", nil, tt.method); status != tt.want {
-			t.Errorf("%s /m = %d, want %d", tt.method, status, tt.want)
-		}
-	}
-}
-
-func TestStatusesForAllMethodsAndForOneAreSeparate(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/m", "", "", "", []string{"GET"}, []int{503}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/m", "", "", "", nil, []int{500}, -1, true)
-	if n := len(TheStatusManager.Snapshot()[port]); n != 2 {
-		t.Fatalf("%d statuses were set, want 2", n)
-	}
-	for method, want := range map[string]int{"GET": 503, "POST": 500, "PUT": 500} {
-		if status, _ := TheStatusManager.GetStatusFor(port, "/m", nil, method); status != want {
-			t.Errorf("%s /m = %d, want %d", method, status, want)
-		}
-	}
-}
-
-// A status that is set for a header is not the status of the URI without the header. Looking for the config of the one
-// found the other, since a config that has no header to match matched whatever header it was looked up with.
-func TestStatusWithAHeaderAndWithoutAreSeparate(t *testing.T) {
-	stubOnce.Do(stubGlobalFuncs)
-	port := int(40000 + portSeq.Add(1))
-	t.Cleanup(func() { TheStatusManager.Clear(port, "", "") })
-	TheStatusManager.SetStatusFor(port, "/h", "", "", "", nil, []int{500}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/h", "", "x-env", "dev", nil, []int{503}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/h", "", "x-env", "dev", nil, []int{504}, -1, true)
-	TheStatusManager.SetStatusFor(port, "/h", "", "x-env", "dev", nil, []int{418}, -1, false)
-
-	var got []string
-	for _, sc := range TheStatusManager.Snapshot()[port] {
-		got = append(got, fmt.Sprintf("%v:%d", sc.Statuses, len(sc.Match.HeaderMatches)))
-	}
-	if want := []string{"[500]:0", "[504]:1", "[418]:1"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("statuses = %v, want %v: one without a header, and one for the header present and one for it not present", got, want)
 	}
 }
 

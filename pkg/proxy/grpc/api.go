@@ -22,6 +22,7 @@ import (
 	"goto/pkg/rpc/grpc"
 	"goto/pkg/server/middleware"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -78,7 +79,7 @@ func proxyGRPCService(w http.ResponseWriter, r *http.Request) {
 func getGRPCProxyDetails(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	proxy := GetPortProxy(port)
-	util.WriteJsonPayload(w, proxy)
+	payload.WriteJsonPayload(w, proxy)
 	util.AddLogMessage("GRPC Proxy Details Returned", r)
 }
 

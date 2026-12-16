@@ -21,8 +21,9 @@ import (
 	"fmt"
 	"goto/pkg/constants"
 	"goto/pkg/server/middleware"
-	"goto/pkg/server/response/status"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
+	"goto/pkg/util/status"
 	"io"
 	"net/http"
 	"regexp"
@@ -98,9 +99,9 @@ func getServers(w http.ResponseWriter, r *http.Request) {
 	name := util.GetStringParamValue(r, "server")
 	yaml := util.IsAcceptYAML(r)
 	if names {
-		util.WriteJsonOrYAMLPayload(w, GetMCPServerNames(), yaml)
+		payload.WriteJsonOrYAMLPayload(w, GetMCPServerNames(), yaml)
 	} else if all {
-		util.WriteJsonOrYAMLPayload(w, (*PortServers)(nil).AllServers(), yaml)
+		payload.WriteJsonOrYAMLPayload(w, (*PortServers)(nil).AllServers(), yaml)
 	} else if name != "" {
 		var server *MCPServer
 		name = strings.ToLower(name)
@@ -114,10 +115,10 @@ func getServers(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprintln(w, "{\"error\": \"MCP Server doesn't exist on any port\"}")
 		} else {
-			util.WriteJsonOrYAMLPayload(w, server, yaml)
+			payload.WriteJsonOrYAMLPayload(w, server, yaml)
 		}
 	} else {
-		util.WriteJsonOrYAMLPayload(w, GetPortMCPServers(port), yaml)
+		payload.WriteJsonOrYAMLPayload(w, GetPortMCPServers(port), yaml)
 	}
 }
 
@@ -125,7 +126,7 @@ func getServers(w http.ResponseWriter, r *http.Request) {
 func addServers(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	payloads := []*MCPServerPayload{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r.Body, &payloads)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r.Body, &payloads)
 	msg := ""
 	if err != nil || len(payloads) == 0 {
 		w.WriteHeader(http.StatusBadRequest)
@@ -206,7 +207,7 @@ func configureStatus(w http.ResponseWriter, r *http.Request) {
 		sendBadRequest(fmt.Sprintf("Failed to apply status config with error: %s", err.Error()), w, r)
 		return
 	}
-	util.WriteJsonPayload(w, sc)
+	payload.WriteJsonPayload(w, sc)
 	util.AddLogMessage(fmt.Sprintf("Applied status config: %s", sc.Log("MCP", port)), r)
 }
 
@@ -316,7 +317,7 @@ func getStatuses(w http.ResponseWriter, r *http.Request) {
 	port := util.GetRequestOrListenerPortNum(r)
 	serverName := util.GetStringParamValue(r, "server")
 	if serverName == "" {
-		util.WriteJsonPayload(w, StatusManager.Snapshot())
+		payload.WriteJsonPayload(w, StatusManager.Snapshot())
 		util.AddLogMessage("Delivered statuses", r)
 		return
 	}
@@ -429,15 +430,15 @@ func getComponents(w http.ResponseWriter, r *http.Request) {
 			util.AddLogMessage(msg, r)
 			return
 		} else if name == "" {
-			util.WriteJsonOrYAMLPayload(w, server.GetComponents(kind), yaml)
+			payload.WriteJsonOrYAMLPayload(w, server.GetComponents(kind), yaml)
 		} else {
-			util.WriteJsonOrYAMLPayload(w, server.GetComponent(name, kind), yaml)
+			payload.WriteJsonOrYAMLPayload(w, server.GetComponent(name, kind), yaml)
 		}
 	} else if q == "servers" {
 		ps := GetPortMCPServers(port)
-		util.WriteJsonOrYAMLPayload(w, ps.GetComponents(kind), yaml)
+		payload.WriteJsonOrYAMLPayload(w, ps.GetComponents(kind), yaml)
 	} else {
-		util.WriteJsonOrYAMLPayload(w, GetAllComponents(kind), yaml)
+		payload.WriteJsonOrYAMLPayload(w, GetAllComponents(kind), yaml)
 	}
 }
 
@@ -585,7 +586,7 @@ func callTool(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, msg)
 	} else {
 		msg = fmt.Sprintf("Server [%s] Tool [%s] successful", serverName, toolName)
-		util.WriteJsonPayload(w, result)
+		payload.WriteJsonPayload(w, result)
 	}
 	util.AddLogMessage(msg, r)
 }

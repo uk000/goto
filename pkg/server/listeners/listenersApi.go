@@ -24,6 +24,7 @@ import (
 	"goto/pkg/server/middleware"
 	gototls "goto/pkg/tls"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"net/http"
 	"strconv"
 	"strings"
@@ -196,7 +197,7 @@ func getClientCerts(w http.ResponseWriter, r *http.Request) {
 	util.AddLogMessage("Sent Active certs", r)
 	port := util.GetIntParamValue(r, "port")
 	output := GetPeerCerts(port)
-	fmt.Fprintln(w, util.ToYaml(output))
+	fmt.Fprintln(w, payload.ToYaml(output))
 }
 
 // clearClientCerts clears the recorded client certs of a listener, or of all listeners.
@@ -267,11 +268,11 @@ func getListeners(w http.ResponseWriter, r *http.Request) {
 	// The lock is taken by the getters, and it must not be held here: a waiting writer blocks a reader that takes the
 	// lock again.
 	if port > 0 {
-		util.WriteJsonPayload(w, GetListenerForPort(port))
+		payload.WriteJsonPayload(w, GetListenerForPort(port))
 	} else if ports {
-		util.WriteJsonPayload(w, GetListenerPorts())
+		payload.WriteJsonPayload(w, GetListenerPorts())
 	} else {
-		util.WriteJsonPayload(w, GetListeners())
+		payload.WriteJsonPayload(w, GetListeners())
 	}
 }
 

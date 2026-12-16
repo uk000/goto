@@ -28,6 +28,7 @@ import (
 	"goto/pkg/transport"
 	"goto/pkg/types"
 	"goto/pkg/util"
+	"goto/pkg/util/payload"
 	"goto/pkg/util/timeline"
 	"io"
 	"log"
@@ -308,7 +309,7 @@ func (c *MCPClient) newMCPTransport(label, url string) gomcp.Transport {
 // ParseToolCall reads a JSON or YAML tool call from the body, requires a tool and a URL, and prepares it.
 func ParseToolCall(r io.ReadCloser) (*ToolCall, error) {
 	tc := &ToolCall{}
-	err := util.ReadJsonOrYamlPayloadFromBody(r, tc)
+	err := payload.ReadJsonOrYamlPayloadFromBody(r, tc)
 	if err == nil {
 		if tc.Tool == "" || tc.URL == "" {
 			return nil, errors.New("invalid tool call payload")

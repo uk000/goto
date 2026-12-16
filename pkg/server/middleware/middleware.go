@@ -40,6 +40,11 @@ var (
 	RootGuards = map[string]func(*http.Request) bool{}
 )
 
+// MatchRouterCore are the middlewares for the requests that are answered by the routes on the match router (those that
+// the response payloads register for their URIs). Those routes answer before the intercepted chain is reached, so the
+// middlewares of InterceptedCore that have to apply to those requests too are on this list as well.
+var MatchRouterCore = []*Middleware{}
+
 type MiddlewareFunc func(http.ResponseWriter, *http.Request)
 
 type Middleware struct {
@@ -124,6 +129,15 @@ func UseCore(r *mux.Router) {
 // UseInterceptedCore installs the handlers of the intercepted core middlewares on the router.
 func UseInterceptedCore(r *mux.Router) {
 	for _, m := range InterceptedCore {
+		if m.MiddlewareHandler != nil {
+			r.Use(m.MiddlewareHandler)
+		}
+	}
+}
+
+// UseMatchRouterCore installs the handlers of the middlewares for the routes of the match router on the router.
+func UseMatchRouterCore(r *mux.Router) {
+	for _, m := range MatchRouterCore {
 		if m.MiddlewareHandler != nil {
 			r.Use(m.MiddlewareHandler)
 		}
