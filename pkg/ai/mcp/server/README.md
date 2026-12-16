@@ -19,6 +19,7 @@ Once an MCP server is configured, a client can call `/mcp/{server-name}` to inte
 ## Contents
 - [Request Routing and Response Headers](#mcp-request-routing)
 - [Quick Start](#mcp-quick-start)
+- [Examples: Stateless and Stateful Servers, and the Echo of the Request](#mcp-stateless-examples)
 - [MCP Admin APIs](#mcp-admin-apis)
   - [Tool Schema API](#tool-schema-api)
   - [Servers APIs](#servers-apis) and [Server APIs](#server-apis)
@@ -33,6 +34,11 @@ Once an MCP server is configured, a client can call `/mcp/{server-name}` to inte
 - `/mcp/{server}/{tool}` reaches a tool's URI. A request sent to a tool's URI can only call that tool.
 - A server added with `uri` (or routed with `/mcpapi/server/{server}/route?uri=`) is also reachable at that URI, its tools at `{uri}/{tool}` (tool names lowercased), and its SSE URI is derived by inserting `/sse` after `/mcp`, e.g. `/mcp/my-server` becomes `/mcp/sse/my-server`. A server with `uriRegex` serves all URIs that match the regex.
 - If no server matches an MCP request, it is served by the port's most recently added server, or by `default-stateless` if the port has none. A disabled server is replaced by `default-stateless` too.
+- **Protocol versions**: the SDK that serves MCP (`go-sdk` v1.9.1) speaks protocols `2024-11-05` to `2026-07-28`.
+  - A **stateless** server serves every version, and keeps no session: it ignores the `Mcp-Session-Id` of a request and gives none, serves each request on its own (`POST` only), and refuses `GET` and `DELETE` with `405` and `Allow: POST`. A request of protocol `2026-07-28` has no `initialize` before it: it carries the protocol version, client info and capabilities in its `_meta`, and the `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, which must say what the body says (else `400` with error code `-32020`). `server/discover` tells the supported versions and capabilities. A `subscriptions/listen` request opens the stream that the client is notified over of the changes of the tools, prompts and resources of the server, and that is sent as it is written.
+  - A **stateful** server keeps sessions, as long as the version has them (up to `2025-11-25`). A request of protocol `2026-07-28` to it is refused with `400` and error code `-32022`, that lists the versions that it serves, for the client to speak one of them. `server/discover` is answered, so that a client can find that out. A `DELETE` that names no session is answered with `400`, and one that names an unknown session with `404`.
+  - Use a stateless server for clients that speak `2026-07-28`.
+- **Echo of the request**: every response of an MCP request, of whatever call or error, carries the details of the request and its headers with the prefix `Request-` (e.g. `Request-Method`, `Request-Mcp-Method`, `Request-Content-Type`), as the responses of any other Goto request do. The same entries are in the `_meta` of every result that can have one (e.g. `tools/list`, `tools/call`, `server/discover`, `initialize`), as flat keys of the same names, with the value of the header (an array of strings if the header has several values). See [Examples](#mcp-stateless-examples) for what they look like.
 - Responses carry the headers `Goto-MCP-Server` (the server ID, `[name:port][namespace][cluster]`) and, for requests to a tool's URI, `Goto-MCP-Tool`. When a status is forced on a tool call, the response also has the headers `Goto-Forced-Status` and `Goto-Forced-Status-Remaining`.
 
 ## <a name="mcp-quick-start"></a>Quick Start
@@ -47,6 +53,238 @@ curl -X POST localhost:8080/mcpapi/server/demo/tools/add -d '[{"tool":{"name":"e
 curl -X POST localhost:8080/mcpapi/server/demo/tool/echo/call -d '{"text":"hello"}'
 ```
 An MCP client can now connect to `http://localhost:8080/mcp/demo` (or `http://localhost:8080/mcp/sse/demo` over SSE).
+
+## <a name="mcp-stateless-examples"></a>Examples: Stateless and Stateful Servers, and the Echo of the Request
+These examples add a stateless and a stateful server, call them the way an MCP client does, and show what the server echoes back of each request, in the headers of the response and in the `_meta` of the result. The output is from a real run on port 8080, cut down to what matters. What changes from run to run (timestamps, host, pod and session IDs, the `Goto-*` timing headers) will differ in yours, and so do the entries that follow your payload and client, like `Request-Content-Length` and `Request-User-Agent`. To check a setup (a client, a proxy or a gateway in the path), send the same request through it and compare: every `Request-*` header and `_meta` entry is the request as the server received it, so a header that is missing, changed or added on the way shows right there.
+
+Add a stateless server and a stateful one, with the same two tools:
+```
+curl -X POST localhost:8080/mcpapi/servers/add -d '[
+  {"name":"stateless-demo","version":"1.0","uri":"/mcp/stateless-demo","hasTools":true,"enabled":true,"stateless":true},
+  {"name":"stateful-demo","version":"1.0","uri":"/mcp/stateful-demo","hasTools":true,"enabled":true}]'
+
+for s in stateless-demo stateful-demo; do
+  curl -X POST localhost:8080/mcpapi/server/$s/tools/add -d '[
+    {"tool":{"name":"echo","description":"Echo back","inputSchema":{"type":"object"}},"behavior":{"echo":true}},
+    {"tool":{"name":"elicit","description":"Ask","inputSchema":{"type":"object"}},"behavior":{"elicit":true},
+     "response":{"json":{"message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}}}]'
+done
+```
+
+### Stateless server (protocol 2026-07-28)
+A request has no session before it. It carries the protocol version, the client and its capabilities in its `_meta`, and the `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, which have to match the body. `META` is the `_meta` that all the requests below use:
+```
+META='"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl-client","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}'
+
+# What the server supports. No initialize is needed first.
+curl -s -X POST localhost:8080/mcp/stateless-demo \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{'"$META"'}}'
+```
+The result, without its `_meta` (shown with the next example):
+```
+{
+  "resultType": "complete",
+  "ttlMs": 0,
+  "cacheScope": "public",
+  "supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+  "capabilities": {"completions": {}, "logging": {}, "tools": {"listChanged": true}}
+}
+```
+(The server sends it as a `text/event-stream` message, `event: message` and `data: {"jsonrpc":"2.0","id":1,"result":{...}}`. The examples show the JSON of the message.)
+
+Call a tool, with an extra header of your own (`X-Trace`) to see it come back:
+```
+curl -i -X POST localhost:8080/mcp/stateless-demo \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: echo' \
+  -H 'X-Trace: abc-123' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"},'"$META"'}}'
+```
+The response headers that echo the request (there are more of the usual `Goto-*` ones, like `Goto-Mcp-Server`, `Goto-Port` and `Via-Goto`):
+```
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Goto-Mcp-Server: [stateless-demo:8080][local][LocalCluster]
+Request-Accept: application/json, text/event-stream
+Request-Content-Length: 289
+Request-Content-Type: application/json
+Request-Host: localhost:8080
+Request-Mcp-Method: tools/call
+Request-Mcp-Name: echo
+Request-Mcp-Protocol-Version: 2026-07-28
+Request-Method: POST
+Request-URI: /mcp/stateless-demo
+Request-User-Agent: curl/8.7.1
+Request-X-Trace: abc-123
+Via-Goto: [10.0.0.5:8080][goto-pod@local@LocalCluster](MCP)
+```
+and the result, which has the same entries in its `_meta`:
+```
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "_meta": {
+      "Request-Accept": "application/json, text/event-stream",
+      "Request-Content-Length": "289",
+      "Request-Content-Type": "application/json",
+      "Request-Host": "localhost:8080",
+      "Request-Mcp-Method": "tools/call",
+      "Request-Mcp-Name": "echo",
+      "Request-Mcp-Protocol-Version": "2026-07-28",
+      "Request-Method": "POST",
+      "Request-Uri": "/mcp/stateless-demo",
+      "Request-User-Agent": "curl/8.7.1",
+      "Request-X-Trace": "abc-123",
+      "io.modelcontextprotocol/serverInfo": {"name": "stateless-demo", "title": "stateless-demo", "version": "1.0"}
+    },
+    "content": [
+      {"type": "text", "text": "Echo Server: [stateless-demo:8080][local][LocalCluster]/tools/echo[[10.0.0.5:8080][goto-pod@local@LocalCluster]]. Received Input: hello {} at Time: 2026-12-14T16:29:33-08:00"},
+      {"type": "text", "text": "Server [goto-pod][[10.0.0.5:8080][goto-pod@local@LocalCluster]] Tool [stateless-demo:8080][local][LocalCluster]/tools/echo echoing back"}
+    ],
+    "structuredContent": { ...the timeline of the call... },
+    "resultType": "complete"
+  }
+}
+```
+The response of `tools/call` also has a `notifications/progress` message for each event of the call, before the result. Reading the echo:
+- **Headers and `_meta` are the same entries.** The details of the request are `Request-Method`, `Request-Host` and `Request-URI` (and `Request-TLS-SNI` and `Request-TLS-Version`, for a request that came over TLS), and each header of the request is `Request-<name>`, `Content-Length` included. Header names are not case sensitive: Goto sends `Request-URI`, which an HTTP client reads as `Request-Uri`, the key that `_meta` has. A header that the request has more than once is an array of strings in `_meta`, e.g. `"Request-Accept-Language": ["en", "fr"]` for a request with two `Accept-Language` headers, and has several values in the response.
+- **What is echoed**: every result that can have a `_meta`, of any method (`server/discover`, `tools/list`, `tools/call`, `prompts/get`, `resources/read`, `initialize`, ...), including a result that asks for input and the result of a tool that fails. Not the errors of the protocol (a JSON-RPC `error` has no `_meta`, but the response headers have the echo), and not the empty results (like that of `ping`), which have no `_meta` to add to. The `_meta` of the request body is not echoed (its protocol version is what the `Mcp-Protocol-Version` header has, and `Request-Content-Length` is the length of the body). The `io.modelcontextprotocol/*` entries of the result's `_meta` are the server's own.
+- **Credentials**: the echo has the headers as they are, as it does for any request to Goto, so the `Authorization` header or the cookies of a request come back in the response, in the headers and in the `_meta`.
+- **A `Request-Mcp-Session-Id` is not there** for a stateless server: a request that has none, and a server that gives none.
+
+A tool that needs something of the client doesn't send it a request, as a stateless server can't (the response to a request is all that it sends the client, and the next request may not get to the same server). It answers with `resultType: input_required` and what it needs, and the client repeats the call with the answers, in `inputResponses` (multi round-trip requests). The `elicit` tool does that, if the request declared the capability:
+```
+META_ELICIT='"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl-client","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}}}'
+
+curl -s -X POST localhost:8080/mcp/stateless-demo \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: elicit' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"elicit","arguments":{},'"$META_ELICIT"'}}'
+```
+```
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "_meta": { "Request-Mcp-Method": "tools/call", "Request-Mcp-Name": "elicit", ...as above... },
+    "content": null,
+    "resultType": "input_required",
+    "inputRequests": {
+      "elicit": {
+        "method": "elicitation/create",
+        "params": {
+          "mode": "form",
+          "message": "Your name?",
+          "requestedSchema": {"type": "object", "properties": {"name": {"type": "string"}}}
+        }
+      }
+    }
+  }
+}
+```
+The repeat has the answer under the key that the server asked with, and is a request of its own: it has its own `Request-*` echo (`Request-Content-Length` is that of the second body), and it gets the result:
+```
+curl -s -X POST localhost:8080/mcp/stateless-demo \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: elicit' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"elicit","arguments":{},"inputResponses":{"elicit":{"action":"accept","content":{"name":"gopher"}}},'"$META_ELICIT"'}}'
+```
+```
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "_meta": { "Request-Content-Length": "378", ...as above... },
+    "content": [{"type": "text", "text": "Server [stateless-demo] Received elicit response from client"}],
+    "structuredContent": { ...the timeline of the call... },
+    "resultType": "complete"
+  }
+}
+```
+
+What the stateless server does with what it can't serve:
+```
+# A header that doesn't say what the body says: 400, error code -32020
+curl -i -X POST localhost:8080/mcp/stateless-demo -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: other' \
+  -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"echo","arguments":{"text":"x"},'"$META"'}}'
+```
+```
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Request-Mcp-Name: other
+...the other Request-* headers...
+
+{"jsonrpc":"2.0","id":5,"error":{"code":-32020,"message":"header mismatch: Mcp-Name header value 'other' does not match body value 'echo'"}}
+```
+The error has the echo in its headers, and no `_meta`. A `GET` (the stream of a session) or a `DELETE` to a stateless server is answered with `405` and `Allow: POST`. A client that speaks an older protocol is served too: its `initialize` is answered (with protocol `2025-11-25`), without an `Mcp-Session-Id`, and its requests need none.
+
+### Stateful server
+A client that speaks protocol `2025-11-25` or older initializes a session, and the server gives its ID in `Mcp-Session-Id`, which the client sends back with each request. The ID is echoed too:
+```
+curl -i -X POST localhost:8080/mcp/stateful-demo -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'X-Trace: abc-123' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl-client","version":"1.0"}}}'
+```
+```
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Mcp-Session-Id: AHABVWCAHWFQKKQYDXCQUBHXLP
+Request-Accept: application/json, text/event-stream
+Request-Content-Length: 158
+Request-Content-Type: application/json
+Request-Host: localhost:8080
+Request-Method: POST
+Request-URI: /mcp/stateful-demo
+Request-User-Agent: curl/8.7.1
+Request-X-Trace: abc-123
+...
+
+{"jsonrpc":"2.0","id":1,"result":{"_meta":{"Request-Accept":"application/json, text/event-stream","Request-Content-Length":"158","Request-Content-Type":"application/json","Request-Host":"localhost:8080","Request-Method":"POST","Request-Uri":"/mcp/stateful-demo","Request-User-Agent":"curl/8.7.1","Request-X-Trace":"abc-123"},"capabilities":{"completions":{},"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-11-25","serverInfo":{"name":"stateful-demo","title":"stateful-demo","version":"1.0"}}}
+```
+Then the client confirms with `notifications/initialized` (answered with `202`), and calls tools with the session ID:
+```
+curl -i -X POST localhost:8080/mcp/stateful-demo -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Session-Id: AHABVWCAHWFQKKQYDXCQUBHXLP' -H 'Mcp-Protocol-Version: 2025-11-25' -H 'X-Trace: abc-123' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"}}}'
+```
+The echo has what the session adds (this request has no `Mcp-Method` or `Mcp-Name` header, as protocol `2025-11-25` has none of them):
+```
+Request-Mcp-Protocol-Version: 2025-11-25
+Request-Mcp-Session-Id: AHABVWCAHWFQKKQYDXCQUBHXLP
+Request-Method: POST
+Request-URI: /mcp/stateful-demo
+...
+```
+```
+"_meta": {
+  "Request-Accept": "application/json, text/event-stream",
+  "Request-Content-Length": "100",
+  "Request-Content-Type": "application/json",
+  "Request-Host": "localhost:8080",
+  "Request-Mcp-Protocol-Version": "2025-11-25",
+  "Request-Mcp-Session-Id": "AHABVWCAHWFQKKQYDXCQUBHXLP",
+  "Request-Method": "POST",
+  "Request-Uri": "/mcp/stateful-demo",
+  "Request-User-Agent": "curl/8.7.1",
+  "Request-X-Trace": "abc-123"
+}
+```
+A request of protocol `2026-07-28` to the stateful server is refused, with the versions that it serves (a client falls back to initializing a session):
+```
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+Request-Mcp-Method: tools/list
+Request-Mcp-Protocol-Version: 2026-07-28
+...
+
+{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"protocol version \"2026-07-28\" is not supported by this server","data":{"supported":["2025-11-25","2025-06-18","2025-03-26","2024-11-05"],"requested":"2026-07-28"}}}
+```
+
+### Goto as the MCP client
+The [MCP client APIs](../client/README.md#mcp-client-stateless) call both kinds of servers, and show the same echo for what Goto sent.
 
 # MCP Admin APIs
 These APIs are used to add/remove/configure MCP servers and their components (tools, prompts, resources, resource templates) to be exposed by `Goto`.
@@ -315,14 +553,14 @@ Configures what the tool does when invoked. Set one flag to `true`. If several a
 
 |Field|Data Type|Required|Description|
 |---|---|---|---|
-| ping | bool | No | Pings the MCP client. Needs a client session. |
+| ping | bool | No | Pings the MCP client. Needs a client session. There is no ping in protocol `2026-07-28`, so for a client that speaks it, the tool only reports that it has none to send. |
 | echo | bool | No | Echoes back the tool call's `text` and `metadata` arguments. |
 | time | bool | No | Returns the current server time and the tool call's arguments. |
 | status | bool | No | Reports a status: `200`, or the status given in the `status` argument, which is also forced as the HTTP status of the tool call's response. |
 | stream | bool | No | Streams the response payload back in chunks, with a progress event per chunk. Uses `config.streamCount` and `config.delay`. This is also what a tool runs when no behavior is set, but without the progress events. |
-| elicit | bool | No | Triggers an elicitation reverse invocation to the MCP client during tool execution. |
-| sample | bool | No | Triggers a createMessage (sampling) reverse invocation to the MCP client during tool execution. |
-| listRoots | bool | No | Requests the MCP client's root list during tool execution. |
+| elicit | bool | No | Triggers an elicitation reverse invocation to the MCP client during tool execution. For a client that speaks protocol `2026-07-28`, where a server sends no requests to a client, the result of the call asks for the input (`resultType: input_required` with `inputRequests`), and the client repeats the call with its `inputResponses` (multi round-trip requests), if the client declared the capability (else the call fails). Each round of it is a request of its own, so a forced status is applied to, and uses a count in, each of them. |
+| sample | bool | No | Triggers a createMessage (sampling) reverse invocation to the MCP client during tool execution. Asked in the result of the call for a client that speaks protocol `2026-07-28`, as `elicit` is. |
+| listRoots | bool | No | Requests the MCP client's root list during tool execution. Asked in the result of the call for a client that speaks protocol `2026-07-28`, as `elicit` is. |
 | fetch | bool | No | Fetches data from a remote HTTP endpoint (non-MCP). Requires `config.remote` with a URL. |
 | remote | bool | No | Forwards the tool call to a remote MCP server's tool. Requires `config.remote` with a URL. |
 | multiRemote | bool | No | Requires a non-empty `config.multiRemote`, but is not implemented as a behavior: a tool with only this flag runs as the default stream behavior. |

@@ -6,14 +6,14 @@ require (
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/go-co-op/gocron v1.37.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/google/jsonschema-go v0.4.2
+	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/mux v1.8.1
 	github.com/gorilla/reverse v1.0.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/itchyny/gojq v0.12.19
 	github.com/jhump/protoreflect/v2 v2.0.0-beta.2
-	github.com/modelcontextprotocol/go-sdk v1.4.1
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pion/dtls/v3 v3.1.16
 	github.com/prometheus/client_golang v1.23.2
 	github.com/quic-go/quic-go v0.66.0

@@ -28,8 +28,25 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// legacyProtocol is the last protocol version that has the initialize handshake, and the server to client requests (ping,
+// elicitation, sampling, roots) that the 2026-07-28 protocol replaced.
+const legacyProtocol = "2025-11-25"
+
 // connectConfigured is connectInMemory for a client that is set up before it connects, like one that has roots.
 func connectConfigured(t *testing.T, s *MCPServer, opts *gomcp.ClientOptions, configure func(*gomcp.Client)) *gomcp.ClientSession {
+	t.Helper()
+	return connectConfiguredAs(t, s, opts, configure, nil)
+}
+
+// connectLegacy is connectInMemory for a client that speaks the legacy protocol, as the clients that are not updated do.
+func connectLegacy(t *testing.T, s *MCPServer, opts *gomcp.ClientOptions, configure func(*gomcp.Client)) *gomcp.ClientSession {
+	t.Helper()
+	return connectConfiguredAs(t, s, opts, configure, &gomcp.ClientSessionOptions{ProtocolVersion: legacyProtocol})
+}
+
+// connectConfiguredAs is connectConfigured for a client that connects as the session options tell, like one that speaks
+// the legacy protocol.
+func connectConfiguredAs(t *testing.T, s *MCPServer, opts *gomcp.ClientOptions, configure func(*gomcp.Client), sessionOpts *gomcp.ClientSessionOptions) *gomcp.ClientSession {
 	t.Helper()
 	s.SetMCPSessionStore(newRequest("POST", s.URI, s.Port, ""))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -43,7 +60,7 @@ func connectConfigured(t *testing.T, s *MCPServer, opts *gomcp.ClientOptions, co
 	if configure != nil {
 		configure(client)
 	}
-	cs, err := client.Connect(ctx, clientTransport, nil)
+	cs, err := client.Connect(ctx, clientTransport, sessionOpts)
 	if err != nil {
 		t.Fatalf("client connect: %v", err)
 	}
@@ -138,8 +155,21 @@ func TestStatusToolReportsTheRequestedStatus(t *testing.T) {
 }
 
 func TestPingToolPingsTheClient(t *testing.T) {
-	_, cs := newToolServer(t, toolJSON("pinger", `{"ping":true}`, ""))
+	port := isolate(t)
+	s := addServer(t, port, "ping-a", true)
+	addTools(t, port, "ping-a", "["+toolJSON("pinger", `{"ping":true}`, "")+"]")
+	cs := connectLegacy(t, s, nil, nil)
 	expectContains(t, callText(t, cs, "pinger", map[string]any{}), "Ping from Goto MCP successful")
+}
+
+// There is no ping in protocol 2026-07-28, so the tool has none to send, and it doesn't fail for it.
+func TestPingToolHasNoPingToSendInTheNewProtocol(t *testing.T) {
+	_, cs := newToolServer(t, toolJSON("pinger", `{"ping":true}`, ""))
+	res := invokeTool(t, cs, "pinger", map[string]any{})
+	if res.IsError {
+		t.Fatalf("result is an error: %s", resultText(res))
+	}
+	expectContains(t, resultText(res), "Ping is not part of protocol 2026-07-28")
 }
 
 func TestTimeToolReturnsTheTimeAndTheArgs(t *testing.T) {
@@ -160,6 +190,12 @@ func TestListRootsToolReportsTheRootsOfTheClient(t *testing.T) {
 
 	without := connectInMemory(t, s, nil)
 	expectContains(t, callText(t, without, "roots", map[string]any{}), "no roots")
+
+	// The same for a client that speaks the legacy protocol, which the server sends the request to.
+	legacy := connectLegacy(t, s, nil, func(c *gomcp.Client) {
+		c.AddRoots(&gomcp.Root{Name: "r3", URI: "file:///r3"})
+	})
+	expectContains(t, callText(t, legacy, "roots", map[string]any{}), "r3 [uri: file:///r3]")
 }
 
 func TestToolsThatNeedAClientFailWhenTheCallIsNotFromOne(t *testing.T) {

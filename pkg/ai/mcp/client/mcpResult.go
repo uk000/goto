@@ -59,7 +59,9 @@ type MCPCallResult struct {
 	RequestHeaders  http.Header              `json:"RequestHeaders,omitempty"`
 	ResponseHeaders http.Header              `json:"ResponseHeaders,omitempty"`
 	ResponseStatus  int                      `json:"ResponseStatus,omitempty"`
-	parent          *MCPResult
+	// Meta is the _meta of the result that the server gave (the headers that it echoes of the request, for a Goto server).
+	Meta   map[string]any `json:"_meta,omitempty"`
+	parent *MCPResult
 }
 
 // NewMCPResult creates the result of a tool call on a server, with the timeline that the call records to.
@@ -105,6 +107,7 @@ func (r *MCPResult) storeCallResult(requestID string, result *gomcp.CallToolResu
 	if !r.ToolCall.ResultOnly {
 		cr.Content = result.Content
 	}
+	cr.Meta = maps.Clone(result.Meta)
 	cr.ClientInfo = clientInfo
 	t := timeline.CheckAndGetTimeline(result.StructuredContent)
 	if t != nil {

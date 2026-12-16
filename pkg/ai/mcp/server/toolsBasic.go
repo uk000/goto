@@ -74,11 +74,21 @@ func (t *MCPTool) status(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 	return &gomcp.CallToolResult{Content: content}, nil
 }
 
-// ping pings the client over the session.
+// ping pings the client over the session. There is no ping in protocol 2026-07-28, where a server doesn't send anything to
+// a client other than in the response to its request, so the call only tells that the request got to the server.
 func (t *MCPTool) ping(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 	session, err := tctx.session()
 	if err != nil {
 		return nil, fmt.Errorf("ping failed with error: %s", err.Error())
+	}
+	if usesNewProtocol(session) {
+		tctx.Log("Server [%s] has no ping to send to the client in protocol [%s]", tctx.Server.GetName(), session.InitializeParams().ProtocolVersion)
+		tctx.applyDelay()
+		return &gomcp.CallToolResult{
+			Content: []gomcp.Content{
+				&gomcp.TextContent{Text: fmt.Sprintf("%s Ping is not part of protocol %s, this call reached Goto MCP", tctx.Label, session.InitializeParams().ProtocolVersion)},
+			},
+		}, nil
 	}
 	if err := session.Ping(tctx.ctx, &gomcp.PingParams{}); err != nil {
 		return nil, fmt.Errorf("ping failed with error: %s", err.Error())
@@ -101,17 +111,38 @@ func (t *MCPTool) sendTime(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 	return &gomcp.CallToolResult{Content: content}, nil
 }
 
-// listRoots asks the client for its roots, and gives them as the result.
+// listRoots asks the client for its roots, and gives them as the result. A session that speaks protocol 2026-07-28 or later
+// is asked in the result of the call, which the client repeats with the roots (multi round-trip requests), and any other is
+// sent the request.
 func (t *MCPTool) listRoots(tctx *ToolContext) (*gomcp.CallToolResult, error) {
+	if response := tctx.inputResponse(inputKeyRoots); response != nil {
+		res, ok := response.(*gomcp.ListRootsResult)
+		if !ok || res == nil {
+			tctx.Log("Server [%s] failed to get roots from client", tctx.Server.GetName())
+			return nil, fmt.Errorf("listing roots failed: unexpected response from the client of type [%T]", response)
+		}
+		return t.rootsReply(tctx, res), nil
+	}
 	session, err := tctx.session()
 	if err != nil {
 		return nil, fmt.Errorf("listing roots failed: %s", err.Error())
+	}
+	if usesNewProtocol(session) {
+		if err := requireClientFeature(session, "roots"); err != nil {
+			return nil, fmt.Errorf("listing roots failed: %s", err.Error())
+		}
+		return tctx.needsInput(inputKeyRoots, &gomcp.ListRootsParams{}), nil
 	}
 	res, err := session.ListRoots(tctx.ctx, &gomcp.ListRootsParams{})
 	if err != nil {
 		tctx.Log("Server [%s] failed to get roots from client", tctx.Server.GetName())
 		return nil, fmt.Errorf("listing roots failed: %s", err.Error())
 	}
+	return t.rootsReply(tctx, res), nil
+}
+
+// rootsReply gives the roots that the client replied with as the result.
+func (t *MCPTool) rootsReply(tctx *ToolContext, res *gomcp.ListRootsResult) *gomcp.CallToolResult {
 	var roots []string
 	if len(res.Roots) > 0 {
 		for _, r := range res.Roots {
@@ -126,7 +157,7 @@ func (t *MCPTool) listRoots(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 	for _, r := range roots {
 		result.Content = append(result.Content, &gomcp.TextContent{Text: r})
 	}
-	return result, nil
+	return result
 }
 
 // serverDetails gives the details of the server that has the tool.

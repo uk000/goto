@@ -32,7 +32,9 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1103,12 +1105,63 @@ func (m *MCPServer) onUnsubscribed(ctx context.Context, req *gomcp.UnsubscribeRe
 	return nil
 }
 
+// requestStoreOf finds the store of the HTTP request that the MCP request came with: the one that the request is stored
+// under by its key, or else the one of the context, which for the requests that don't come with their headers (the
+// messages of an SSE session) is the one of the request that opened the stream that the responses are sent over.
+func (m *MCPServer) requestStoreOf(ctx context.Context, req gomcp.Request) *util.RequestStore {
+	if extra := req.GetExtra(); extra != nil && extra.Header != nil {
+		if ms := m.GetMCPSessionStore(storeKeyOf(extra.Header)); ms != nil && ms.RS != nil {
+			return ms.RS
+		}
+	}
+	return util.GetRequestStoreFromContextIfPresent(ctx)
+}
+
+// addRequestMeta adds the echo of the HTTP request to the _meta of the result (of whatever method it is the result of),
+// the same that the HTTP response has as its headers: each one is a string, or the strings if the header has several
+// values. A key that the result has already is left as it is.
+func (m *MCPServer) addRequestMeta(ctx context.Context, req gomcp.Request, result gomcp.Result) {
+	rs := m.requestStoreOf(ctx, req)
+	if rs == nil || len(rs.RequestEcho) == 0 || result == nil {
+		return
+	}
+	if v := reflect.ValueOf(result); v.Kind() == reflect.Pointer && v.IsNil() {
+		return
+	}
+	// The SDK has results that have no _meta (the one of a ping), and it panics when asked for it.
+	defer func() { recover() }()
+	meta := maps.Clone(result.GetMeta())
+	if meta == nil {
+		meta = make(map[string]any, len(rs.RequestEcho))
+	}
+	for h, values := range rs.RequestEcho {
+		if _, found := meta[h]; found {
+			continue
+		}
+		if len(values) == 1 {
+			meta[h] = values[0]
+		} else {
+			meta[h] = slices.Clone(values)
+		}
+	}
+	result.SetMeta(meta)
+}
+
+// isMultiRoundTripRetry tells whether the call is the one that the client repeats with what the server asked it for.
+func isMultiRoundTripRetry(params *gomcp.CallToolParamsRaw) bool {
+	return params != nil && (len(params.InputResponses) > 0 || params.RequestState != "")
+}
+
 // Middleware logs every request that the server receives, and tracks the calls of tools with their duration and outcome.
 func (m *MCPServer) Middleware(next gomcp.MethodHandler) gomcp.MethodHandler {
 	return func(ctx context.Context, method string, req gomcp.Request) (result gomcp.Result, err error) {
 		if method == "ping" {
 			log.Println("PING: MCP Ping handled")
-			return next(ctx, method, req)
+			result, err = next(ctx, method, req)
+			if err == nil {
+				m.addRequestMeta(ctx, req, result)
+			}
+			return result, err
 		}
 		log.Println("------ MCP ------")
 		if strings.HasPrefix(method, "tools/") || strings.HasPrefix(method, "prompts/") || strings.HasPrefix(method, "resource") {
@@ -1122,7 +1175,11 @@ func (m *MCPServer) Middleware(next gomcp.MethodHandler) gomcp.MethodHandler {
 		if isToolCall {
 			start := time.Now()
 			toolName = callToolParams.Name
-			TrackToolCall(m.Port, m.Name, session.ID(), toolName)
+			// The retry of a call that asked the client for input (multi round-trip requests) is the same call, that is
+			// tracked when it is made, and when it completes.
+			if !isMultiRoundTripRetry(callToolParams) {
+				TrackToolCall(m.Port, m.Name, session.ID(), toolName)
+			}
 			log.Printf("MCPServer[%d][%s]: Session [%s] Method [%s] Tool [%s] Params: [%s]", m.Port, m.Name, session.ID(), method, toolName, util.ToJSONText(callToolParams))
 			result, err = next(ctx, method, req)
 			duration = time.Since(start)
@@ -1137,8 +1194,11 @@ func (m *MCPServer) Middleware(next gomcp.MethodHandler) gomcp.MethodHandler {
 			msg = fmt.Sprintf("MCPServer[%d][%s]: Session [%s] Method [%s] Tool [%s] call finished in [%s]",
 				m.Port, m.Name, session.ID(), method, toolName, duration.String())
 		}
-		if isToolCall {
+		if toolResult, _ := result.(*gomcp.CallToolResult); isToolCall && !isInputRequired(toolResult) {
 			TrackToolCallResult(m.Port, m.Name, toolName, duration, err == nil)
+		}
+		if err == nil {
+			m.addRequestMeta(ctx, req, result)
 		}
 		log.Println(msg)
 		log.Println("----- End MCP -----")

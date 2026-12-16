@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,6 +140,10 @@ type toolCallRecord struct {
 
 const observedHostHeader = "X-Observed-Host"
 
+// wireSeqHeader is the header that the test server puts on its responses, which has the number of the request in the
+// order that the server received them (1 is the first).
+const wireSeqHeader = "X-Wire-Seq"
+
 // testMCPServer is an MCP server on a local listener that serves both the streamable HTTP (/mcp) and the SSE (/sse)
 // transports, and records what it receives.
 type testMCPServer struct {
@@ -152,15 +157,18 @@ type testMCPServer struct {
 	// transport doesn't tell tools what the headers of their requests were, as the streamable transport does.
 	postHeaders map[string]http.Header
 	toolHits    atomic.Int32
+	// wire has what the server received over its endpoints, in the order that it came.
+	wire []wireRequest
 	// The sampling and elicitation tools put what the client answered here.
 	sampled   chan *gomcp.CreateMessageResult
 	elicited  chan *gomcp.ElicitResult
 	rootsSeen chan []string
 }
 
-func (s *testMCPServer) streamURL() string { return s.srv.URL + "/mcp" }
-func (s *testMCPServer) sseURL() string    { return s.srv.URL + "/sse" }
-func (s *testMCPServer) hostPort() string  { return s.srv.Listener.Addr().String() }
+func (s *testMCPServer) streamURL() string    { return s.srv.URL + "/mcp" }
+func (s *testMCPServer) sseURL() string       { return s.srv.URL + "/sse" }
+func (s *testMCPServer) statelessURL() string { return s.srv.URL + "/stateless" }
+func (s *testMCPServer) hostPort() string     { return s.srv.Listener.Addr().String() }
 
 func (s *testMCPServer) recordedHosts() []string {
 	s.mu.Lock()
@@ -172,6 +180,29 @@ func (s *testMCPServer) recordedCalls() []toolCallRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]toolCallRecord{}, s.calls...)
+}
+
+// wireRequest is a request that the server received: the HTTP verb, the JSON-RPC method and the body of a POST, and the
+// headers.
+type wireRequest struct {
+	Verb   string
+	Path   string
+	Method string
+	Body   string
+	Header http.Header
+}
+
+// wireOf gives what the server received of the requests that have the method (all of them if the method is empty).
+func (s *testMCPServer) wireOf(method string) []wireRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found []wireRequest
+	for _, w := range s.wire {
+		if method == "" || w.Method == method {
+			found = append(found, w)
+		}
+	}
+	return found
 }
 
 func (s *testMCPServer) recordedRequests() []*http.Request {
@@ -203,6 +234,7 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 			text, _ := args["text"].(string)
 			res := textResult("echo:" + text)
 			res.StructuredContent = map[string]any{"echoed": text, "metadata": args["metadata"]}
+			res.Meta = gomcp.Meta{"test-meta": "echo"}
 			return res, nil
 		})
 	s.mcp.AddTool(&gomcp.Tool{Name: "plain", Description: "answers with text only", InputSchema: schema},
@@ -229,13 +261,30 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 		func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 			args := s.record(req, "sample")
 			system, _ := args["text"].(string)
-			res, err := req.Session.CreateMessage(ctx, &gomcp.CreateMessageParams{
+			params := &gomcp.CreateMessageParams{
 				SystemPrompt: system,
 				MaxTokens:    10,
 				Messages:     []*gomcp.SamplingMessage{{Role: "user", Content: &gomcp.TextContent{Text: "hello"}}},
-			})
-			if err != nil {
-				return nil, err
+			}
+			var res *gomcp.CreateMessageResult
+			if usesInputRequests(req) {
+				// The answer to an input request is of the type that has the content as a list.
+				switch answer := req.Params.InputResponses["sample"].(type) {
+				case *gomcp.CreateMessageResult:
+					res = answer
+				case *gomcp.CreateMessageWithToolsResult:
+					res = &gomcp.CreateMessageResult{Model: answer.Model, Role: answer.Role, StopReason: answer.StopReason}
+					if len(answer.Content) > 0 {
+						res.Content = answer.Content[0]
+					}
+				default:
+					return &gomcp.CallToolResult{InputRequests: gomcp.InputRequestMap{"sample": params}}, nil
+				}
+			} else {
+				var err error
+				if res, err = req.Session.CreateMessage(ctx, params); err != nil {
+					return nil, err
+				}
 			}
 			s.sampled <- res
 			return textResult("sampled"), nil
@@ -243,12 +292,21 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 	s.mcp.AddTool(&gomcp.Tool{Name: "elicit", Description: "asks the client to elicit input", InputSchema: schema},
 		func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 			s.record(req, "elicit")
-			res, err := req.Session.Elicit(ctx, &gomcp.ElicitParams{
+			params := &gomcp.ElicitParams{
 				Message:         "need input",
 				RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-			})
-			if err != nil {
-				return nil, err
+			}
+			var res *gomcp.ElicitResult
+			if usesInputRequests(req) {
+				var answered bool
+				if res, answered = req.Params.InputResponses["elicit"].(*gomcp.ElicitResult); !answered {
+					return &gomcp.CallToolResult{InputRequests: gomcp.InputRequestMap{"elicit": params}}, nil
+				}
+			} else {
+				var err error
+				if res, err = req.Session.Elicit(ctx, params); err != nil {
+					return nil, err
+				}
 			}
 			s.elicited <- res
 			return textResult("elicited:" + res.Action), nil
@@ -256,9 +314,17 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 	s.mcp.AddTool(&gomcp.Tool{Name: "roots", Description: "asks the client for its roots", InputSchema: schema},
 		func(ctx context.Context, req *gomcp.CallToolRequest) (*gomcp.CallToolResult, error) {
 			s.record(req, "roots")
-			res, err := req.Session.ListRoots(ctx, nil)
-			if err != nil {
-				return nil, err
+			var res *gomcp.ListRootsResult
+			if usesInputRequests(req) {
+				var answered bool
+				if res, answered = req.Params.InputResponses["roots"].(*gomcp.ListRootsResult); !answered {
+					return &gomcp.CallToolResult{InputRequests: gomcp.InputRequestMap{"roots": &gomcp.ListRootsParams{}}}, nil
+				}
+			} else {
+				var err error
+				if res, err = req.Session.ListRoots(ctx, nil); err != nil {
+					return nil, err
+				}
 			}
 			uris := []string{}
 			for _, r := range res.Roots {
@@ -278,7 +344,9 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 	getServer := func(*http.Request) *gomcp.Server { return s.mcp }
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", s.recording(gomcp.NewStreamableHTTPHandler(getServer, &gomcp.StreamableHTTPOptions{DisableLocalhostProtection: true})))
-	mux.Handle("/sse", s.recording(gomcp.NewSSEHandler(getServer, nil)))
+	// The same server, as a stateless one: it has no sessions, and each request carries all that the server needs of the client.
+	mux.Handle("/stateless", s.recording(gomcp.NewStreamableHTTPHandler(getServer, &gomcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})))
+	mux.Handle("/sse", s.recording(gomcp.NewSSEHandler(getServer, &gomcp.SSEOptions{DisableLocalhostProtection: true})))
 	s.srv = httptest.NewUnstartedServer(mux)
 	if useTLS {
 		s.srv.EnableHTTP2 = useH2
@@ -294,6 +362,14 @@ func newTestMCPServerWith(t *testing.T, useTLS, useH2 bool) *testMCPServer {
 	return s
 }
 
+// usesInputRequests tells whether the session speaks protocol 2026-07-28 or later, where a tool can't send a request to
+// the client: it asks in the result of the call, and the client repeats the call with its answer (multi round-trip
+// requests).
+func usesInputRequests(req *gomcp.CallToolRequest) bool {
+	params := req.Session.InitializeParams()
+	return params != nil && params.ProtocolVersion >= "2026-07-28"
+}
+
 func (s *testMCPServer) recording(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The Host header is not part of the headers of a request, so it's passed to the tools as a header.
@@ -306,6 +382,11 @@ func (s *testMCPServer) recording(next http.Handler) http.Handler {
 			postedRequestID = toolCallRequestID(body)
 		}
 		s.mu.Lock()
+		rpc := struct{ Method string }{}
+		_ = json.Unmarshal(body, &rpc)
+		s.wire = append(s.wire, wireRequest{Verb: r.Method, Path: r.URL.Path, Method: rpc.Method, Body: string(body), Header: r.Header.Clone()})
+		// Each response tells which request it is for, to tell the responses to the rounds of a call from each other.
+		w.Header().Set(wireSeqHeader, strconv.Itoa(len(s.wire)))
 		s.hosts = append(s.hosts, r.Host)
 		s.requests = append(s.requests, r.Clone(context.Background()))
 		if postedRequestID != "" {
@@ -868,9 +949,16 @@ func TestInterceptResponse(t *testing.T) {
 		Request: req,
 	}
 	client.InterceptResponse(resp)
-	if _, found := s.ongoingCalls["rid-1"]; found {
-		t.Error("the call is still ongoing after its response")
+	// The request may be repeated with the input that the server asked for (multi round-trip requests), which has the same
+	// request ID, so the call is ongoing until the request is done.
+	if s.ongoingCall("rid-1") != tctx {
+		t.Error("the call is not ongoing after the response of its request")
 	}
+	defer func() {
+		if s.endOngoingCall("rid-1"); s.ongoingCall("rid-1") != nil {
+			t.Error("the call is still ongoing after its request is done")
+		}
+	}()
 	if got := tctx.result.LastResponseStatus; got != 202 {
 		t.Errorf("last response status = %d, want 202", got)
 	}
@@ -972,6 +1060,7 @@ type transportCase struct {
 var transportCases = []transportCase{
 	{"streamable", false, func(s *testMCPServer) string { return s.streamURL() }},
 	{"sse", true, func(s *testMCPServer) string { return s.sseURL() }},
+	{"stateless", false, func(s *testMCPServer) string { return s.statelessURL() }},
 }
 
 // closedServerURL returns the URL of a server that was just closed, to see how calls fail.

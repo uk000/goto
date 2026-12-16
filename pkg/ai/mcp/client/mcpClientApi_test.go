@@ -235,6 +235,7 @@ func TestListAPIs(t *testing.T) {
 	}{
 		{"streamable", srv.streamURL(), ""},
 		{"sse", srv.sseURL(), "true"},
+		{"stateless", srv.statelessURL(), ""},
 	} {
 		extra := []string{}
 		if transport.sse != "" {
@@ -270,6 +271,8 @@ func TestListAPIs(t *testing.T) {
 			expectStatus(t, rr, http.StatusOK)
 			got := map[string]json.RawMessage{}
 			decodeJSON(t, rr, &got)
+			// The _meta that the server gave to the result comes with the tools.
+			delete(got, "_meta")
 			if _, ok := got["tools"]; !ok || len(got) != 1 {
 				t.Errorf("response keys = %v, want only tools", keys(got))
 			}
@@ -354,6 +357,7 @@ func TestCallToolAPI(t *testing.T) {
 	}{
 		{"streamable", srv.streamURL(), false},
 		{"sse", srv.sseURL(), true},
+		{"stateless", srv.statelessURL(), false},
 	} {
 		t.Run(transport.name, func(t *testing.T) {
 			before := len(srv.recordedCalls())

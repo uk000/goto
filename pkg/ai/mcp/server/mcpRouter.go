@@ -35,7 +35,9 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var ()
+// methodSubscriptionsListen is the request of protocol 2026-07-28 that opens the stream of what the server notifies a client
+// of, in place of the subscriptions and of the GET request that opens the stream of a session.
+const methodSubscriptionsListen = "subscriptions/listen"
 
 // MCPHandler returns a handler that serves MCP requests via HandleMCP, and falls back to the HTTP handler if none served it.
 func MCPHandler() http.Handler {
@@ -117,9 +119,15 @@ func Serve(server *MCPServer, w http.ResponseWriter, r *http.Request, handler ht
 	// The key of a request is for the server to give. One that the client sends would let it use the store of another
 	// request, or of a session.
 	r.Header.Del(headerRequestKey)
-	sessionID := r.Header.Get(HeaderMCPSessionID)
+	echoRequest(w, r)
+	// A stateless server has no sessions: it neither reads the ID of a session from a request nor gives one, so the
+	// requests that carry one are served as the ones that don't.
+	sessionID := ""
+	if !server.Stateless {
+		sessionID = r.Header.Get(HeaderMCPSessionID)
+	}
 	session := server.getOrSetSessionContext(sessionID)
-	if r.Method != "GET" && r.Method != "DELETE" {
+	if server.Stateless || (r.Method != "GET" && r.Method != "DELETE") {
 		// The request has a store of its own, since the requests of a session, and all the requests of a stateless server,
 		// are served at the same time, and each of them forces its own status.
 		key := newRequestKey()
@@ -129,8 +137,11 @@ func Serve(server *MCPServer, w http.ResponseWriter, r *http.Request, handler ht
 	ms, rs := server.SetMCPSessionStore(r)
 	switch r.Method {
 	case "DELETE":
+		// What the handler answers is the answer that the spec has for the request: it ends the session that it names,
+		// or it is refused, with a 405 by a stateless server (that has no session to end), or with a 400 or a 404 when the
+		// request names no session or one that is not known. The request is not left without an answer.
+		handler.ServeHTTP(w, r)
 		if session != nil {
-			handler.ServeHTTP(w, r)
 			session.finish()
 			server.removeSessionContext(session.SessionID)
 			server.DeleteMCPSessionStore(sessionID)
@@ -185,6 +196,10 @@ func Serve(server *MCPServer, w http.ResponseWriter, r *http.Request, handler ht
 			}
 			// The response of a call that has a forced status is held until it's complete, to send it with the status.
 			stream = tool != nil && tool.Behavior.Stream && status == 0
+		} else if err == nil && j != nil && j.Method == methodSubscriptionsListen {
+			// The response to it is the stream that the server notifies the client over (of the changes of its tools,
+			// prompts and resources) until the client closes it, so it is sent as it is written, not when it is complete.
+			stream = true
 		}
 		rr.Rewind()
 		w, irw = intercept.WithInterceptAndStatus(r, w, status, !stream)
@@ -203,6 +218,29 @@ func Serve(server *MCPServer, w http.ResponseWriter, r *http.Request, handler ht
 		}
 		rs.StatusCode = irw.StatusCode
 		irw.Proceed()
+	}
+}
+
+// echoRequest echoes the request on the response: its details and each of its headers, with the prefix "Request-" (see
+// util.RequestEchoHeaders). Goto does that for all requests before they are handled, but not the content headers, and
+// not for a request that wasn't through its connection handling, so the ones that the response doesn't have yet are added
+// here, whatever the request is, or the answer to it. The request store keeps the echo, for the results to carry it as
+// their _meta (see addRequestMeta).
+func echoRequest(w http.ResponseWriter, r *http.Request) {
+	echo := util.RequestEchoHeaders(r)
+	if rs := util.GetRequestStoreIfPresent(r); rs != nil {
+		rs.RequestEcho = echo
+	}
+	// The ones that the response has already may be there under another case ("Request-URI" for "Request-Uri"), which the
+	// client reads as the same header.
+	present := make(map[string]bool, len(w.Header()))
+	for h := range w.Header() {
+		present[http.CanonicalHeaderKey(h)] = true
+	}
+	for h, values := range echo {
+		if !present[h] {
+			w.Header()[h] = values
+		}
 	}
 }
 

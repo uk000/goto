@@ -77,6 +77,7 @@ type ToolCall struct {
 	NoEvents             bool                   `json:"noEvents,omitempty"`
 	NoCallDetails        bool                   `json:"noCallDetails,omitempty"`
 	Stream               bool                   `json:"stream,omitempty"`
+	ProtocolVersion      string                 `json:"protocolVersion,omitempty"`
 	delayD               *types.Delay           `json:"-"`
 	RequestTimeoutD      time.Duration          `json:"-"`
 }
@@ -125,6 +126,8 @@ type MCPSession struct {
 	outHeaders        *types.Headers
 	currentClientInfo *timeline.GotoClientInfo
 	transport         gomcp.Transport
+	// protocolVersion is the MCP protocol version that the session starts with. See connectVersion.
+	protocolVersion string
 	// mu guards currentRequest, ongoingCalls, outHeaders and the response tracking below, which the callbacks and the
 	// HTTP transport use from their own goroutines.
 	mu sync.Mutex
@@ -429,6 +432,9 @@ func (c *MCPClient) newMCPSession(ctx context.Context, operLabel, url string, tc
 		transport:    transport,
 		ongoingCalls: map[string]*ToolCallContext{},
 	}
+	if tc != nil {
+		s.protocolVersion = tc.ProtocolVersion
+	}
 	c.addSession(s)
 	s.prepareClient()
 	return s
@@ -464,6 +470,35 @@ func (s *MCPSession) sessionContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, constants.HeaderGotoMCPSessionID, s.ID)
 }
 
+// legacyProtocolVersion is the last protocol version that has sessions: the client starts them with an initialize request.
+// Protocol 2026-07-28 has none: the client asks the server to discover its capabilities (server/discover), and sends all that
+// the server needs of it with each request.
+const legacyProtocolVersion = "2025-11-25"
+
+// SetProtocolVersion sets the protocol version that the session starts with, as the version in the first request that it
+// makes (see connectVersion). A version that the server doesn't speak is negotiated down.
+func (s *MCPSession) SetProtocolVersion(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.protocolVersion = version
+}
+
+// connectVersion is the protocol version that the session starts with. Unless one is set, the client starts with the
+// latest version that it knows: it discovers the server first (a stateless server answers it), and then falls back to
+// initializing a session with a server that doesn't. An SSE connection is always a session, so it starts with the last
+// version that has them, rather than asking a server that can't answer.
+func (s *MCPSession) connectVersion() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.protocolVersion != "" {
+		return s.protocolVersion
+	}
+	if s.SSE {
+		return legacyProtocolVersion
+	}
+	return ""
+}
+
 // connect registers the session with the client and connects its MCP client over the session's transport.
 func (s *MCPSession) connect() error {
 	// A session that was closed by an earlier operation (listing closes it) has to be known to the client again, since
@@ -471,7 +506,7 @@ func (s *MCPSession) connect() error {
 	if s.mcpClient != nil {
 		s.mcpClient.addSession(s)
 	}
-	cs, err := s.client.Connect(s.sessionContext(context.Background()), s.transport, &gomcp.ClientSessionOptions{})
+	cs, err := s.client.Connect(s.sessionContext(context.Background()), s.transport, &gomcp.ClientSessionOptions{ProtocolVersion: s.connectVersion()})
 	if err == nil {
 		s.session = cs
 		return nil
@@ -517,7 +552,7 @@ func (s *MCPSession) CallTool(args *aicommon.ToolCallArgs) (*MCPResult, error) {
 	return tctx.call()
 }
 
-// addOngoingCall records the call that a request ID belongs to, until the response of the request is received.
+// addOngoingCall records the call that a request ID belongs to, until its request is done (see ongoingCall).
 func (s *MCPSession) addOngoingCall(requestID string, tctx *ToolCallContext) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -527,13 +562,21 @@ func (s *MCPSession) addOngoingCall(requestID string, tctx *ToolCallContext) {
 	s.ongoingCalls[requestID] = tctx
 }
 
-// takeOngoingCall returns the call that the request ID belongs to, which is no longer ongoing after that.
-func (s *MCPSession) takeOngoingCall(requestID string) *ToolCallContext {
+// ongoingCall returns the call that the request ID belongs to, if it is still ongoing. A call stays ongoing after the
+// response of its request, since a server that speaks protocol 2026-07-28 or later may answer with a request for input
+// (multi round-trip requests): the client then repeats the request, and the repeat has the same request ID as the first
+// one. Each of the responses is stored, so that the call has the last one.
+func (s *MCPSession) ongoingCall(requestID string) *ToolCallContext {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tctx := s.ongoingCalls[requestID]
+	return s.ongoingCalls[requestID]
+}
+
+// endOngoingCall ends the call that the request ID belongs to, when its request is done, whatever the rounds that it took.
+func (s *MCPSession) endOngoingCall(requestID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.ongoingCalls, requestID)
-	return tctx
 }
 
 // setCurrentRequest records the method of the request that is being sent or received.
@@ -737,6 +780,7 @@ func (tctx *ToolCallContext) call() (*MCPResult, error) {
 				ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 				defer cancel()
 				toolResult, err := tctx.session.session.CallTool(ctx, &gomcp.CallToolParams{Name: tctx.tc.Tool, Arguments: args})
+				tctx.session.endOngoingCall(requestID)
 				if toolResult != nil {
 					tctx.result.storeCallResult(requestID, toolResult, tctx.clientInfo)
 				}
@@ -814,7 +858,7 @@ func (c *MCPClient) InterceptResponse(r *http.Response) {
 			tool = s.tc.Tool
 			requestID := r.Request.Header.Get(constants.HeaderGotoMCPRequestID)
 			if requestID != "" {
-				if tctx := s.takeOngoingCall(requestID); tctx != nil {
+				if tctx := s.ongoingCall(requestID); tctx != nil {
 					c.trackResponse(s, tctx, requestID, r)
 				}
 			}

@@ -17,10 +17,10 @@ See [A2A Server][a2a-server]
 See [A2A Client][a2a-client]
 
 ## MCP Server
-See [MCP Server][mcp-server]
+See [MCP Server][mcp-server]. Servers can be stateful (sessions, `Mcp-Session-Id`) or stateless (no session, protocol `2026-07-28`); every response echoes the request headers as `Request-*` headers, and the results echo them in their `_meta` too. [Examples of both kinds of servers, with the echoed headers and `_meta`][mcp-server-examples].
 
 ## MCP Client
-See [MCP Client][mcp-client]
+See [MCP Client][mcp-client]. The client calls and lists stateless and stateful servers alike, and picks the protocol by what the server answers (or by the `protocolVersion` of the call). [Examples of calls to a stateless and a stateful server, with the echoed headers and `_meta`][mcp-client-examples].
 
 ## MCP Proxy
 See [MCP Proxy][mcp-proxy]
@@ -48,7 +48,7 @@ curl -X POST localhost:8080/ai/agents/clear
 
 # <a name="jsonrpc-services-apis"></a>
 ## JSON-RPC Services APIs
-A JSON-RPC service is a named set of methods whose responses are configured with the [RPC service APIs](../rpc/README.md) (`/jsonrpc/server/...`: list services, set the response payload and stream settings of a method, track calls). The APIs below, which are the JSON-RPC counterparts of the gRPC service APIs, add and remove the services. They are per port: the services are those of the port of the request (use the `/port={port}/...` prefix to configure another port). Once a service and its methods exist, a `POST` of a JSON-RPC request to `/{service}/{method}` (the lower-cased names, e.g. `/calc/add`) on the port is answered with the response payload that was set for the method.
+A JSON-RPC service is a named set of methods whose responses are configured with the [RPC service APIs](../rpc/README.md) (`/jsonrpc/server/...`: list services, set the response payload and stream settings of a method, track calls). The APIs below, which are the JSON-RPC counterparts of the gRPC service APIs, add and remove the services. They are per port: the services are those of the port of the request (use the `/port={port}/...` prefix to configure another port). Once a service and its methods exist, a `POST` of a JSON-RPC request to `/{service}/{method}` (the lower-cased names, e.g. `/calc/add`) on the port is answered with the response payload that was set for the method. By default only the JSON-RPC port (`--rpcPort`, default `3000`, or the next free port if that is taken, as logged at startup: `the [jsonrpc] listener is on port [3002]`) answers these calls, so the services have to be added to that port. Send the admin requests to it, or to any other port with the `/port={rpcPort}/...` prefix. A service added without the prefix belongs to the HTTP port, and a call to `/calc/add` there is answered as any other request (an echo of the request).
 
 |METHOD|URI|Description|
 |---|---|---|
@@ -75,19 +75,22 @@ Responses: `200` with `Registered JSONRPCService: calc with 3 methods`, `JSONRPC
 | responsePayload | string | `""` | Response payload of the method. Normally set with `/jsonrpc/server/{service}/{method}/payload`. |
 | streamCount | int | `0` | Number of responses to stream. |
 | streamDelayMin, streamDelayMax | int (nanoseconds) | `0` | Delay between the streamed responses. |
-| streamDelayCount | int | `0` | Number of times to apply the delay. |
+| streamDelayCount | int | `0` | Number of times to apply the delay. Setting a payload of the method with the [payload APIs](#jsonrpc-server-apis) changes it to `-1` (the delay applies to every streamed response), as `GET /jsonrpc/server/{service}` shows. |
 
 ```
+# Goto runs with the HTTP port 8080 and the JSON-RPC port 3000 (--port 8080 --rpcPort 3000).
+# The services are added to the JSON-RPC port (/port=3000/ prefix), which is the port that answers the calls.
 # minimal
-curl -X POST localhost:8080/jsonrpc/services/add/calc -d '{"name":"calc"}'
+curl -X POST localhost:8080/port=3000/jsonrpc/services/add/calc -d '{"name":"calc"}'
 # rich: two methods, one of them streaming, then set a response payload and call it
-curl -X POST localhost:8080/jsonrpc/services/add/calc -d '{"name":"calc","methods":{"add":{},"watch":{"isStreaming":true}}}'
-curl -X POST localhost:8080/jsonrpc/server/calc/add/payload -d '{"jsonrpc":"2.0","id":1,"result":{"v":42}}'
-curl -X POST localhost:8080/calc/add -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"add","params":{"a":1}}'
+curl -X POST localhost:8080/port=3000/jsonrpc/services/add/calc -d '{"name":"calc","methods":{"add":{},"watch":{"isStreaming":true}}}'
+curl -X POST localhost:8080/port=3000/jsonrpc/server/calc/add/payload -d '{"jsonrpc":"2.0","id":1,"result":{"v":42}}'
+curl -X POST localhost:3000/calc/add -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"add","params":{"a":1}}'
+# => {"jsonrpc":"2.0","id":1,"result":{"v":42}}
 # mirror a gRPC service, remove one service, clear all
-curl -X POST "localhost:8080/jsonrpc/services/add/Goto?fromGRPC=true"
-curl -X POST localhost:8080/jsonrpc/services/calc/remove
-curl -X POST localhost:8080/jsonrpc/services/clear
+curl -X POST "localhost:8080/port=3000/jsonrpc/services/add/Goto?fromGRPC=true"
+curl -X POST localhost:8080/port=3000/jsonrpc/services/calc/remove
+curl -X POST localhost:8080/port=3000/jsonrpc/services/clear
 ```
 
 
@@ -116,21 +119,23 @@ These APIs list the JSON-RPC services of the port, track calls to them, and set 
 
 The response payload content type is `plain/text` unless the request that sets it has the `ResponseContent-Type` header. The two `GET` lists reply with YAML, and `/tracking` with JSON; the `POST` APIs reply with a one-line text message and `200`. For all of them an unknown service or method is `400` (`Service proto not defined [x]`, `Method [m] not defined for service [calc]`). Failures to set the payload are `200` with a message that says `Failed to set ... with error [...]`, for example `No payload` for an empty body, and a transform body that isn't valid JSON is `200` with `Failed to read transformations: ...`.
 
-Calls to a method are `POST /{service}/{method}` in lower case on the port (for example `/calc/add`) with a JSON-RPC request in the body. A call that doesn't have the header of a header payload gets the default payload of the method. A streaming payload is sent as `count` copies of the payload, one after the other with the delay, in a single response. A call to a method that doesn't exist on the service isn't answered as JSON-RPC: it gets the regular `Goto` request echo.
+Calls to a method are `POST /{service}/{method}` in lower case on the JSON-RPC port (for example `/calc/add`, see [services APIs](#jsonrpc-services-apis)) with a JSON-RPC request in the body. A call that doesn't have the header of a header payload gets the default payload of the method. A streaming payload is sent as `count` copies of the payload, one after the other with the delay, in a single response. A call to a method that doesn't exist on the service isn't answered as JSON-RPC: it gets the regular `Goto` request echo.
 
 ```
+# Goto runs with the HTTP port 8080 and the JSON-RPC port 3000. The APIs are sent to the HTTP port with the /port=3000 prefix
+# (they can also be sent to localhost:3000 without it), and the calls are made to the JSON-RPC port.
 # add the service, then set the default response, one for calls with a header, and one that streams
-curl -X POST localhost:8080/jsonrpc/services/add/calc -d '{"name":"calc","methods":{"add":{},"watch":{"isStreaming":true}}}'
-curl -X POST localhost:8080/jsonrpc/server/calc/add/payload -d '{"jsonrpc":"2.0","id":1,"result":"default"}'
-curl -X POST localhost:8080/jsonrpc/server/calc/add/payload/header/x-k=v1 -d '{"jsonrpc":"2.0","id":1,"result":"for v1"}'
-curl -X POST localhost:8080/jsonrpc/server/calc/watch/payload/stream/count=3/delay=10ms -d '{"jsonrpc":"2.0","id":1,"result":"tick"}'
+curl -X POST localhost:8080/port=3000/jsonrpc/services/add/calc -d '{"name":"calc","methods":{"add":{},"watch":{"isStreaming":true}}}'
+curl -X POST localhost:8080/port=3000/jsonrpc/server/calc/add/payload -d '{"jsonrpc":"2.0","id":1,"result":"default"}'
+curl -X POST localhost:8080/port=3000/jsonrpc/server/calc/add/payload/header/x-k=v1 -d '{"jsonrpc":"2.0","id":1,"result":"for v1"}'
+curl -X POST localhost:8080/port=3000/jsonrpc/server/calc/watch/payload/stream/count=3/delay=10ms -d '{"jsonrpc":"2.0","id":1,"result":"tick"}'
 
 # track the calls, make some, read the tracking, and look at the service
-curl -X POST localhost:8080/jsonrpc/server/calc/track/headers/x-k
-curl -X POST localhost:8080/calc/add -H 'x-k: v1' -d '{"jsonrpc":"2.0","id":1,"method":"add"}'
-curl localhost:8080/jsonrpc/server/calc/tracking
-curl localhost:8080/jsonrpc/server/calc
-curl localhost:8080/jsonrpc/server
+curl -X POST localhost:8080/port=3000/jsonrpc/server/calc/track/headers/x-k
+curl -X POST localhost:3000/calc/add -H 'x-k: v1' -d '{"jsonrpc":"2.0","id":1,"method":"add"}'
+curl localhost:8080/port=3000/jsonrpc/server/calc/tracking
+curl localhost:8080/port=3000/jsonrpc/server/calc
+curl localhost:8080/port=3000/jsonrpc/server
 ```
 
 
@@ -149,5 +154,7 @@ curl -X PUT  localhost:8080/log/mcp/verbose=false
 [a2a-server]: a2a/server/README.md
 [a2a-client]: a2a/client/README.md
 [mcp-server]: mcp/server/README.md
+[mcp-server-examples]: mcp/server/README.md#mcp-stateless-examples
 [mcp-client]: mcp/client/README.md
+[mcp-client-examples]: mcp/client/README.md#mcp-client-stateless
 [mcp-proxy]: ../proxy/mcp/README.md

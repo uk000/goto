@@ -130,9 +130,12 @@ func isolate(t *testing.T) int {
 			StatusManager.Clear(p, "", "")
 			clearTrackers(p)
 		}
+		// A request may still be giving its store back when the test is over, as the response is complete before it is.
+		sessionStoreLock.Lock()
 		for id := range MCPRequestStoreBySession {
 			delete(MCPRequestStoreBySession, id)
 		}
+		sessionStoreLock.Unlock()
 	})
 	return port
 }
@@ -771,7 +774,8 @@ func TestServerTakesTheNotificationsOfTheClient(t *testing.T) {
 	port := isolate(t)
 	s := addServer(t, port, "notify-a", true)
 	var client *gomcp.Client
-	cs := connectConfigured(t, s, nil, func(c *gomcp.Client) { client = c })
+	// The client pings the server, which protocol 2026-07-28 doesn't have.
+	cs := connectLegacy(t, s, nil, func(c *gomcp.Client) { client = c })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 

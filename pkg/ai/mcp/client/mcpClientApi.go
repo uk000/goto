@@ -80,6 +80,7 @@ func listTools(w http.ResponseWriter, r *http.Request) {
 	client := NewClient(rs.RequestPortNum, sse, false, tls, clientId, util.GetCurrentListenerLabel(r), authority, 0, nil, nil, nil)
 	session := client.CreateSession(r.Context(), url, "tool/list", nil, r.Header)
 	session.SetAuthority(authority)
+	session.SetProtocolVersion(queryParam(r, "protocolVersion"))
 	var toolsList *mcp.ListToolsResult
 	var promptsList *mcp.ListPromptsResult
 	var resourcesList *mcp.ListResourcesResult
@@ -118,6 +119,23 @@ func listTools(w http.ResponseWriter, r *http.Request) {
 			} else {
 				result["prompts"] = promptsList.Prompts
 				result["resources"] = resourcesList.Resources
+			}
+		}
+		if !namesOnly {
+			// The _meta of the results that the server gave, which for a Goto server has the headers that it echoes of the
+			// requests.
+			metas := map[string]any{}
+			if len(toolsList.Meta) > 0 {
+				metas["tools"] = toolsList.Meta
+			}
+			if !toolsOnly && len(promptsList.Meta) > 0 {
+				metas["prompts"] = promptsList.Meta
+			}
+			if !toolsOnly && len(resourcesList.Meta) > 0 {
+				metas["resources"] = resourcesList.Meta
+			}
+			if len(metas) > 0 {
+				result["_meta"] = metas
 			}
 		}
 		if namesOnly {

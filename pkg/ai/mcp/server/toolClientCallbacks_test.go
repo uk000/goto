@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -65,34 +66,63 @@ func TestSampleToolAsksTheClientForASample(t *testing.T) {
 }
 
 func TestSampleToolFailsWhenTheClientCannotSample(t *testing.T) {
-	port := isolate(t)
-	s := addServer(t, port, "sample-b", true)
-	addTools(t, port, "sample-b", "["+toolJSON("sampler", `{"sample":true}`, "")+"]")
-	cs := connectInMemory(t, s, &gomcp.ClientOptions{
-		CreateMessageHandler: func(ctx context.Context, req *gomcp.CreateMessageRequest) (*gomcp.CreateMessageResult, error) {
-			return nil, errors.New("no model today")
-		},
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "sampler", Arguments: map[string]any{}})
-	switch {
-	case err != nil:
-		expectContains(t, err.Error(), "sampling failed")
-	case res != nil && res.IsError:
-		expectContains(t, resultText(res), "sampling failed")
-	default:
-		t.Errorf("a failed sample is a success: %+v", res)
+	for _, tt := range []struct {
+		name    string
+		legacy  bool
+		failure string
+	}{
+		// The server sends the request to the client, and fails the call. The client of the new protocol is the one that
+		// answers what the result of the call asks for, so it is the one that fails the call.
+		{"legacy protocol", true, "sampling failed"},
+		{"new protocol", false, "no model today"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			port := isolate(t)
+			s := addServer(t, port, "sample-b", true)
+			addTools(t, port, "sample-b", "["+toolJSON("sampler", `{"sample":true}`, "")+"]")
+			opts := &gomcp.ClientOptions{
+				CreateMessageHandler: func(ctx context.Context, req *gomcp.CreateMessageRequest) (*gomcp.CreateMessageResult, error) {
+					return nil, errors.New("no model today")
+				},
+			}
+			var cs *gomcp.ClientSession
+			if tt.legacy {
+				cs = connectLegacy(t, s, opts, nil)
+			} else {
+				cs = connectInMemory(t, s, opts)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "sampler", Arguments: map[string]any{}})
+			switch {
+			case err != nil:
+				expectContains(t, err.Error(), tt.failure)
+			case res != nil && res.IsError:
+				expectContains(t, resultText(res), tt.failure)
+			default:
+				t.Errorf("a failed sample is a success: %+v", res)
+			}
+		})
 	}
 }
 
 func elicitServer(t *testing.T, name string, handler func(context.Context, *gomcp.ElicitRequest) (*gomcp.ElicitResult, error)) *gomcp.ClientSession {
 	t.Helper()
+	return elicitServerAs(t, name, false, handler)
+}
+
+// elicitServerAs is elicitServer for a client that speaks the legacy protocol, or the new one.
+func elicitServerAs(t *testing.T, name string, legacy bool, handler func(context.Context, *gomcp.ElicitRequest) (*gomcp.ElicitResult, error)) *gomcp.ClientSession {
+	t.Helper()
 	port := isolate(t)
 	s := addServer(t, port, name, true)
 	addTools(t, port, name, "["+toolJSON("elicitor", `{"elicit":true}`, "")+"]")
 	mustAdmin(t, port, "POST", "/mcpapi/server/"+name+"/payload/tools/elicitor", elicitPayload)
-	return connectInMemory(t, s, &gomcp.ClientOptions{ElicitationHandler: handler})
+	opts := &gomcp.ClientOptions{ElicitationHandler: handler}
+	if legacy {
+		return connectLegacy(t, s, opts, nil)
+	}
+	return connectInMemory(t, s, opts)
 }
 
 func TestElicitToolSendsTheRequestedSchemaAndReportsTheAnswer(t *testing.T) {
@@ -127,20 +157,55 @@ func TestElicitToolReportsAnEmptyAnswer(t *testing.T) {
 }
 
 func TestElicitToolFailsWhenTheClientFails(t *testing.T) {
-	cs := elicitServer(t, "elicit-c", func(ctx context.Context, req *gomcp.ElicitRequest) (*gomcp.ElicitResult, error) {
-		return nil, errors.New("user left")
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "elicitor", Arguments: map[string]any{}})
-	switch {
-	case err != nil:
-		expectContains(t, err.Error(), "failed to get elicit response")
-	case res != nil && res.IsError:
-		expectContains(t, resultText(res), "failed to get elicit response")
-	default:
-		t.Errorf("a failed elicitation is a success: %+v", res)
+	for _, tt := range []struct {
+		name    string
+		legacy  bool
+		failure string
+	}{
+		{"legacy protocol", true, "failed to get elicit response"},
+		{"new protocol", false, "user left"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := elicitServerAs(t, "elicit-c-"+strings.ReplaceAll(tt.name, " ", "-"), tt.legacy, func(ctx context.Context, req *gomcp.ElicitRequest) (*gomcp.ElicitResult, error) {
+				return nil, errors.New("user left")
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "elicitor", Arguments: map[string]any{}})
+			switch {
+			case err != nil:
+				expectContains(t, err.Error(), tt.failure)
+			case res != nil && res.IsError:
+				expectContains(t, resultText(res), tt.failure)
+			default:
+				t.Errorf("a failed elicitation is a success: %+v", res)
+			}
+		})
 	}
+}
+
+// A client of the legacy protocol is sent the request of the tool as it is made, and gets the same answer as one of the new
+// protocol, that is asked in the result of the call.
+func TestClientCallbackToolsAnswerTheClientOfTheLegacyProtocol(t *testing.T) {
+	cs := elicitServerAs(t, "elicit-legacy", true, func(ctx context.Context, req *gomcp.ElicitRequest) (*gomcp.ElicitResult, error) {
+		return &gomcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "bob"}}, nil
+	})
+	res := invokeTool(t, cs, "elicitor", map[string]any{})
+	if res.IsError {
+		t.Fatalf("result is an error: %s", resultText(res))
+	}
+	expectContains(t, resultText(res), "Received elicit response from client")
+	expectContains(t, compactJSON(t, toJSON(t, res.StructuredContent)), `"bob"`)
+
+	port := isolate(t)
+	s := addServer(t, port, "sample-legacy", true)
+	addTools(t, port, "sample-legacy", "["+toolJSON("sampler", `{"sample":true}`, "")+"]")
+	sampler := connectLegacy(t, s, &gomcp.ClientOptions{
+		CreateMessageHandler: func(ctx context.Context, req *gomcp.CreateMessageRequest) (*gomcp.CreateMessageResult, error) {
+			return &gomcp.CreateMessageResult{Content: &gomcp.TextContent{Text: `{"answer":42}`}, Model: "m", Role: "assistant", StopReason: "endTurn"}, nil
+		},
+	}, nil)
+	expectContains(t, callText(t, sampler, "sampler", map[string]any{}), "Sampling successful", "Model: m", `{"answer":42}`)
 }
 
 func TestElicitToolWithoutAPayloadStillAsks(t *testing.T) {

@@ -25,8 +25,24 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// elicit asks the client for input as described by the response payload of the tool, and reports the reply.
+// The keys of the input requests that the tools make of the client. A call is answered under the key that it asked with.
+const (
+	inputKeyElicit = "elicit"
+	inputKeySample = "sample"
+	inputKeyRoots  = "roots"
+)
+
+// elicit asks the client for input as described by the response payload of the tool, and reports the reply. A session that
+// speaks protocol 2026-07-28 or later is asked in the result of the call, which the client repeats with the reply (multi
+// round-trip requests), and any other is sent the request.
 func (t *MCPTool) elicit(tctx *ToolContext) (*gomcp.CallToolResult, error) {
+	if response := tctx.inputResponse(inputKeyElicit); response != nil {
+		res, ok := response.(*gomcp.ElicitResult)
+		if !ok || res == nil {
+			return nil, fmt.Errorf("Server [%s] got an unexpected elicit response from client of type [%T]", tctx.Server.GetName(), response)
+		}
+		return t.elicitReply(tctx, res), nil
+	}
 	tctx.AddEvent(fmt.Sprintf("Server [%s] sent elicit request to client", tctx.Server.GetName()))
 	params := &gomcp.ElicitParams{}
 	if tctx.Response != nil && tctx.Response.JSON != nil {
@@ -46,13 +62,24 @@ func (t *MCPTool) elicit(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Server [%s] failed to get elicit response from client with error [%s]", tctx.Server.GetName(), err.Error())
 	}
+	if usesNewProtocol(session) {
+		if err := requireClientFeature(session, "elicitation"); err != nil {
+			return nil, fmt.Errorf("Server [%s] failed to get elicit response from client with error [%s]", tctx.Server.GetName(), err.Error())
+		}
+		return tctx.needsInput(inputKeyElicit, params), nil
+	}
 	res, err := session.Elicit(tctx.ctx, params)
-	var msg string
 	if err != nil {
-		msg = fmt.Sprintf("Server [%s] failed to get elicit response from client with error [%s]", tctx.Server.GetName(), err.Error())
+		msg := fmt.Sprintf("Server [%s] failed to get elicit response from client with error [%s]", tctx.Server.GetName(), err.Error())
 		tctx.Log(msg)
 		return nil, errors.New(msg)
 	}
+	return t.elicitReply(tctx, res), nil
+}
+
+// elicitReply reports what the client replied to the elicit request.
+func (t *MCPTool) elicitReply(tctx *ToolContext, res *gomcp.ElicitResult) *gomcp.CallToolResult {
+	var msg string
 	if res.Action == "decline" {
 		tctx.Log("%s Client declined Elicitation", tctx.Label)
 	}
@@ -65,21 +92,25 @@ func (t *MCPTool) elicit(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 		tctx.AddRemoteEvent(msg, "", data, false)
 	}
 	tctx.applyDelay()
-	result := &gomcp.CallToolResult{
+	return &gomcp.CallToolResult{
 		Content: []gomcp.Content{
 			&gomcp.TextContent{Text: msg},
 		},
 	}
-	return result, nil
 }
 
-// sample asks the client to create a message from the response payload of the tool, and reports the sample that it got.
+// sample asks the client to create a message from the response payload of the tool, and reports the sample that it got. A
+// session that speaks protocol 2026-07-28 or later is asked in the result of the call, which the client repeats with the
+// sample (multi round-trip requests), and any other is sent the request.
 func (t *MCPTool) sample(tctx *ToolContext) (*gomcp.CallToolResult, error) {
+	if response := tctx.inputResponse(inputKeySample); response != nil {
+		return t.sampleReply(tctx, response)
+	}
 	session, err := tctx.session()
 	if err != nil {
 		return nil, fmt.Errorf("sampling failed: %s", err.Error())
 	}
-	res, err := session.CreateMessage(tctx.ctx, &gomcp.CreateMessageParams{
+	params := &gomcp.CreateMessageParams{
 		Messages: []*gomcp.SamplingMessage{{
 			Role:    "user",
 			Content: &gomcp.TextContent{Text: util.ToJSONText(tctx.Response)},
@@ -87,27 +118,57 @@ func (t *MCPTool) sample(tctx *ToolContext) (*gomcp.CallToolResult, error) {
 		IncludeContext: "allServers",
 		SystemPrompt:   tctx.Tool.Description,
 		MaxTokens:      10,
-	})
-	var msg string
+	}
+	if usesNewProtocol(session) {
+		if err := requireClientFeature(session, "sampling"); err != nil {
+			return nil, fmt.Errorf("sampling failed: %s", err.Error())
+		}
+		return tctx.needsInput(inputKeySample, params), nil
+	}
+	res, err := session.CreateMessage(tctx.ctx, params)
 	if err != nil || res == nil {
-		msg = tctx.Log("Server [%s] failed to get sample from client", tctx.Server.GetName())
+		tctx.Log("Server [%s] failed to get sample from client", tctx.Server.GetName())
 		if err == nil {
 			err = errors.New("no response from the client")
 		}
 		return nil, fmt.Errorf("sampling failed: %v", err)
 	}
-	msg = fmt.Sprintf("Server [%s] got sample from client", tctx.Server.GetName())
-	data := extractClientData(res.Content)
-	tctx.AddRemoteEvent(msg, "", data, false)
+	return t.sampleReply(tctx, res)
+}
+
+// sampleReply reports the sample that the client replied with. A reply to a request that was made of the session is of
+// either of the types of results of the sampling, depending on how it got to the server.
+func (t *MCPTool) sampleReply(tctx *ToolContext, response gomcp.InputResponse) (*gomcp.CallToolResult, error) {
+	var model, stopReason string
+	var role gomcp.Role
+	var contents []gomcp.Content
+	switch res := response.(type) {
+	case *gomcp.CreateMessageResult:
+		if res != nil {
+			model, role, stopReason, contents = res.Model, res.Role, res.StopReason, []gomcp.Content{res.Content}
+		}
+	case *gomcp.CreateMessageWithToolsResult:
+		if res != nil {
+			model, role, stopReason, contents = res.Model, res.Role, res.StopReason, res.Content
+		}
+	default:
+		return nil, fmt.Errorf("sampling failed: unexpected response from the client of type [%T]", response)
+	}
+	if len(contents) == 0 {
+		tctx.Log("Server [%s] failed to get sample from client", tctx.Server.GetName())
+		return nil, errors.New("sampling failed: no response from the client")
+	}
+	msg := fmt.Sprintf("Server [%s] got sample from client", tctx.Server.GetName())
+	tctx.AddRemoteEvent(msg, "", extractClientData(contents[0]), false)
 	tctx.applyDelay()
 	result := &gomcp.CallToolResult{}
 	result.Content = []gomcp.Content{
 		&gomcp.TextContent{Text: "Sampling successful"},
-		&gomcp.TextContent{Text: "Model: " + res.Model},
-		&gomcp.TextContent{Text: "Role: " + string(res.Role)},
-		&gomcp.TextContent{Text: "StopReason: " + res.StopReason},
-		res.Content,
+		&gomcp.TextContent{Text: "Model: " + model},
+		&gomcp.TextContent{Text: "Role: " + string(role)},
+		&gomcp.TextContent{Text: "StopReason: " + stopReason},
 	}
+	result.Content = append(result.Content, contents...)
 	return result, nil
 }
 

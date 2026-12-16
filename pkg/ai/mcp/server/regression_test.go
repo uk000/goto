@@ -738,18 +738,26 @@ func TestRegressionHandleMCPDefaultKeepsTheSessionOnTheServerThatServesIt(t *tes
 	port := isolate(t)
 	DefaultStatelessServer = addServer(t, port, "regr-dflt-stateless", true)
 	DefaultStatefulServer = addServer(t, port, "regr-dflt-stateful", false)
-	req := newRequest("POST", "/mcp/anything", port, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set(HeaderMCPSessionID, "regr-dflt-session")
-	rr := httptest.NewRecorder()
-	util.GetRequestStore(req).ResponseWriter = rr
-	mustNotPanic(t, "handling the request with the default server", func() { HandleMCPDefault(rr, req) })
-	if DefaultStatelessServer.getSessionContext("regr-dflt-session") == nil {
-		t.Error("the stateless default server, which served the request, doesn't have its session")
+	serve := func(uri, session string) {
+		req := newRequest("POST", uri, port, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(HeaderMCPSessionID, session)
+		rr := httptest.NewRecorder()
+		util.GetRequestStore(req).ResponseWriter = rr
+		mustNotPanic(t, "handling the request with the default server", func() { HandleMCPDefault(rr, req) })
 	}
-	if DefaultStatefulServer.getSessionContext("regr-dflt-session") != nil {
-		t.Error("the stateful default server has the session of a request that it didn't serve")
+	serve("/mcp/stateful/anything", "regr-dflt-session")
+	if DefaultStatefulServer.getSessionContext("regr-dflt-session") == nil {
+		t.Error("the stateful default server, which served the request, doesn't have its session")
+	}
+	if DefaultStatelessServer.getSessionContext("regr-dflt-session") != nil {
+		t.Error("the stateless default server has the session of a request that it didn't serve")
+	}
+	// A stateless server has no sessions, whatever the requests that it serves say.
+	serve("/mcp/anything", "regr-dflt-other")
+	if DefaultStatelessServer.getSessionContext("regr-dflt-other") != nil || DefaultStatefulServer.getSessionContext("regr-dflt-other") != nil {
+		t.Error("the session of a request that a stateless server served is kept")
 	}
 }
 

@@ -115,6 +115,22 @@ func CopyHeaders(prefix string, r *http.Request, w http.ResponseWriter, headers 
 	CopyRequestHeadersWithIgnore(prefix, r, w.Header(), headers, excludedHeadersSnapshot(), copyHost, copyURI, copyContentType)
 }
 
+// RequestEchoHeaders gives what the response to the request echoes of it, as SendGotoHeaders adds it to the response: the
+// details of the request (method, host, URI, payload size, TLS) and each of its headers (the excluded ones apart, the
+// content ones included), under the prefix "Request-", with the names as an HTTP client reads them off the response (so
+// "Request-Uri", not "Request-URI"). It doesn't touch the request. The request store keeps it in RequestStore.RequestEcho.
+func RequestEchoHeaders(r *http.Request) http.Header {
+	raw := http.Header{}
+	CopyRequestHeadersWithIgnore("Request", r, raw, r.Header, excludedHeadersSnapshot(), true, true, true)
+	echo := make(http.Header, len(raw))
+	for h, values := range raw {
+		for _, v := range values {
+			echo.Add(h, v)
+		}
+	}
+	return echo
+}
+
 // CopyRequestHeadersWithIgnore adds prefixed request details to out, and then copies the headers (the request's if nil) except the ignored ones.
 func CopyRequestHeadersWithIgnore(prefix string, r *http.Request, out map[string][]string, headers http.Header, ignoreHeaders map[string]bool, copyHost, copyURI, copyContentType bool) {
 	rs := GetRequestStore(r)

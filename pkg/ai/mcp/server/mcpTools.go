@@ -289,7 +289,9 @@ func (t *MCPTool) Handle(ctx context.Context, req *gomcp.CallToolRequest) (resul
 		args = aicommon.NewCallArgs()
 	}
 	args.UpdateDelay(t.Config.Delay)
-	tctx := NewToolContext(ms, t, req, args, isSSE)
+	// The call is handled in the context that the SDK gives to the handler, since that's what ties the notifications of the
+	// call to its request.
+	tctx := NewToolContextFor(ctx, ms, t, req, args, isSSE)
 	// rs.ResponseWriter.Header().Add(constants.HeaderGotoMCPServer, t.Server.Name)
 	// rs.ResponseWriter.Header().Add(constants.HeaderGotoMCPTool, t.Name)
 	// t.notifyClient(t.Log("%s: Received request with Args [%+v] Remote Args [%+v] Headers [%+v]", t.Label, t.args, t.remoteArgs, t.requestHeaders), 0)
@@ -304,7 +306,11 @@ func (t *MCPTool) Handle(ctx context.Context, req *gomcp.CallToolRequest) (resul
 		rs.ViaGotos = append(rs.ViaGotos, v)
 	}
 	rs.UpstreamStatuses = tctx.timeline.UpstreamStatuses
-	t.prepareResult(tctx, result)
+	// A result that asks the client for input has nothing else in it: the call is not complete, and the SDK refuses a
+	// result that has both its content and the input that the client is asked for.
+	if !isInputRequired(result) {
+		t.prepareResult(tctx, result)
+	}
 	return
 }
 

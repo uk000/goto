@@ -88,6 +88,7 @@ type RequestStore struct {
 	TLSVersion              string
 	TLSVersionNum           uint16
 	RequestHeaders          map[string][]string
+	RequestEcho             http.Header
 	LogMessages             []string
 	InterceptResponseWriter interface{}
 	HeadersInterceptRW      interface{}

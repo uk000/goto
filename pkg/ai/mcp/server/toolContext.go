@@ -35,12 +35,19 @@ import (
 
 type ToolContext struct {
 	*MCPTool
-	sessionID      string
-	listener       string
-	rs             *util.RequestStore
-	ms             *util.MCPRequestStore
-	sse            bool
-	ctx            context.Context
+	sessionID string
+	listener  string
+	rs        *util.RequestStore
+	ms        *util.MCPRequestStore
+	sse       bool
+	// ctx is the context of the HTTP request that the call came with.
+	ctx context.Context
+	// notifyCtx is the context that the progress notifications of the call are sent in. A stateless server has no session to
+	// send them over, so it sends them in the context that the SDK gave to the handler of the call, the only one that ties
+	// them to the request of the call, and the response to it is what carries them. A server that has sessions sends them
+	// in the context of the HTTP request, as it always did: the response to a request is not sent before the call ends (see
+	// Serve), and the client is to be notified while the call is on.
+	notifyCtx      context.Context
 	requestHeaders http.Header
 	req            *gomcp.CallToolRequest
 	args           *aicommon.ToolCallArgs
@@ -49,8 +56,19 @@ type ToolContext struct {
 	log            []string
 }
 
-// NewToolContext creates the context of a tool call, with its timeline that notifies the client of the events.
+// NewToolContext creates the context of a tool call, with its timeline that notifies the client of the events. It is for
+// a call that has no request of its own to answer, so it notifies the client in the context of the HTTP request.
 func NewToolContext(ms *util.MCPRequestStore, t *MCPTool, req *gomcp.CallToolRequest, args *aicommon.ToolCallArgs, isSSE bool) *ToolContext {
+	return NewToolContextFor(ms.Ctx, ms, t, req, args, isSSE)
+}
+
+// NewToolContextFor creates the context of a tool call that the SDK handles in the given context, with its timeline that
+// notifies the client of the events.
+func NewToolContextFor(rpcCtx context.Context, ms *util.MCPRequestStore, t *MCPTool, req *gomcp.CallToolRequest, args *aicommon.ToolCallArgs, isSSE bool) *ToolContext {
+	notifyCtx := ms.Ctx
+	if rpcCtx != nil && t.Server != nil && t.Server.Stateless {
+		notifyCtx = rpcCtx
+	}
 	requestHeaders := getRequestHeaders(ms.Ctx, req, ms.RS)
 	if args == nil {
 		args = aicommon.NewCallArgs()
@@ -70,6 +88,7 @@ func NewToolContext(ms *util.MCPRequestStore, t *MCPTool, req *gomcp.CallToolReq
 		ms:             ms,
 		sse:            isSSE,
 		ctx:            ms.Ctx,
+		notifyCtx:      notifyCtx,
 		requestHeaders: requestHeaders,
 		req:            req,
 		args:           args,
@@ -98,13 +117,74 @@ func (tctx *ToolContext) notifyClient(msg string, data any, json bool) {
 		// 	notifyClient(tctx.ctx, msg, tctx.req.Session, nil)
 		// }
 		msg = util.ToJSONText(data)
-		notifyClient(tctx.ctx, tctx.req.Params, msg, tctx.req.Session, gomcp.Meta{"json": true})
+		notifyClient(tctx.notifyCtx, tctx.req.Params, msg, tctx.req.Session, gomcp.Meta{"json": true})
 	} else {
 		if msg != "" && data != nil {
 			msg = fmt.Sprintf("%s: %s", msg, util.ToJSONText(data))
 		}
-		notifyClient(tctx.ctx, tctx.req.Params, msg, tctx.req.Session, nil)
+		notifyClient(tctx.notifyCtx, tctx.req.Params, msg, tctx.req.Session, nil)
 	}
+}
+
+// inputResponse gives the answer of the client to the input request of the given key, if the call is the retry that the
+// client made after it was asked for that input (multi round-trip requests), and nil if it is not.
+func (tctx *ToolContext) inputResponse(key string) gomcp.InputResponse {
+	if tctx.req == nil || tctx.req.Params == nil {
+		return nil
+	}
+	return tctx.req.Params.InputResponses[key]
+}
+
+// needsInput is the result of a call that can't be completed before the client has answered the input request. It is for a
+// session that speaks protocol 2026-07-28 or later, where a call can't send a request to the client: the client answers it,
+// and repeats the call with the answer (multi round-trip requests). A call of a session that speaks an older protocol sends
+// the request to the client as it makes it.
+func (tctx *ToolContext) needsInput(key string, request gomcp.InputRequest) *gomcp.CallToolResult {
+	return &gomcp.CallToolResult{InputRequests: gomcp.InputRequestMap{key: request}}
+}
+
+// isInputRequired tells whether the result of a call asks the client for input, instead of completing the call.
+func isInputRequired(result *gomcp.CallToolResult) bool {
+	return result != nil && (len(result.InputRequests) > 0 || result.RequestState != "")
+}
+
+// protocolVersionMRTR is the first protocol version where the server can't send requests to the client, but asks for what it
+// needs from the client in the result that it gives to a request of it (multi round-trip requests), and where there is
+// no ping.
+const protocolVersionMRTR = "2026-07-28"
+
+// requireClientFeature fails unless the client of the session declared the feature (elicitation, sampling or roots) among
+// its capabilities, as the SDK does before it sends a request to a client that speaks an older protocol. A client that
+// speaks protocol 2026-07-28 declares them in every request, and the result of a call may only ask for what it declared.
+func requireClientFeature(session *gomcp.ServerSession, feature string) error {
+	var caps *gomcp.ClientCapabilities
+	if params := session.InitializeParams(); params != nil {
+		caps = params.Capabilities
+	}
+	supported := false
+	if caps != nil {
+		switch feature {
+		case "elicitation":
+			supported = caps.Elicitation != nil
+		case "sampling":
+			supported = caps.Sampling != nil
+		case "roots":
+			supported = caps.RootsV2 != nil
+		}
+	}
+	if !supported {
+		return fmt.Errorf("client does not support %s", feature)
+	}
+	return nil
+}
+
+// usesNewProtocol tells whether the session speaks protocol 2026-07-28 or later.
+func usesNewProtocol(session *gomcp.ServerSession) bool {
+	if session == nil {
+		return false
+	}
+	params := session.InitializeParams()
+	return params != nil && params.ProtocolVersion >= protocolVersionMRTR
 }
 
 // AddEvent adds the message to the timeline of the call, if it has any.
