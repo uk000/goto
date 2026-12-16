@@ -145,6 +145,8 @@ func TestCallAPIValidation(t *testing.T) {
 		want string
 	}{
 		{"not a payload", `{not json or yaml`, "Failed to parse payload"},
+		{"null payload", `null`, "no call in the payload"},
+		{"empty payload", ``, "no call in the payload"},
 		{"no service", fmt.Sprintf(`{"method":"oneOne","endpoint":%q,"payloads":{"linear":[]}}`, e.addr), "Invalid payload"},
 		{"no method", fmt.Sprintf(`{"service":"SampleService","endpoint":%q,"payloads":{"linear":[]}}`, e.addr), "Invalid payload"},
 		{"no endpoint", `{"service":"SampleService","method":"oneOne","payloads":{"linear":[]}}`, "Invalid payload"},

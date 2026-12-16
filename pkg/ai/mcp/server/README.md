@@ -781,11 +781,11 @@ The `/mcpapi/server/{server}/status/configure` API accepts a `StatusConfig` JSON
 |Field|Data Type|Required|Description|
 |---|---|---|---|
 | port | int | No | The port to apply this status config to. Defaults to the current request's port. |
-| statuses | []int | Yes | Array of HTTP status codes to return. Codes are cycled through on successive requests. A `0` is treated as `200`. |
+| statuses | []int | Yes | Array of HTTP status codes to return. One of them is picked at random for each request. A `0` is treated as `200`. |
 | times | int | No | Number of times to apply the status before reverting. `-1` for infinite. Defaults to `-1`. |
 | match | [StatusMatch](#statusmatch) | No | Optional matching criteria to selectively apply the status. |
 
-The applied config is returned, with the read-only fields `lastStatusIndex`, `lastStatus` and `statusCount`.
+The applied config is returned, with the read-only fields `lastStatusIndex`, `lastStatus` and `statusCount` (the number of times that the config gave its status, the last status that it gave, and the index of that status in `statuses`; they are `0` until it is used, and change as it is used). The names of headers and the URIs of the match are lower-cased, whatever case they are given in.
 
 #### StatusMatch
 <a name="statusmatch"></a>

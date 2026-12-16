@@ -75,9 +75,14 @@ func (ab *AgentBehaviorStream) sendStream(aCtx *AgentContext) (string, error) {
 			aCtx.delay = p.Delay
 		}
 		aCtx.sendTaskStatusUpdate(a2aproto.TaskStateWorking, fmt.Sprintf("Will stream output count [%d] with delay range [%s-%s]", streamCount, aCtx.delay.Min, aCtx.delay.Max))
-		p.RangeText(count, func(_ string, count int, restarted bool) (bool, error) {
-			if ab.stopReqested.Load() || count > streamCount {
-				aCtx.sendTaskStatusUpdate(a2aproto.TaskStateCompleted, fmt.Sprintf("\U0001F6D1 Stop requested, stopping after %d stream messages, %d remaining", count-1, (streamCount-count+1)))
+		p.RangeText(count, func(chunk string, count int, restarted bool) (bool, error) {
+			stopped := ab.stopReqested.Load()
+			if stopped || count > streamCount {
+				// Neither of them ends the task: the update that ends it is the one that the end of the session sends, and
+				// a task that is told to be completed here would be completed twice. A stream that is done has nothing to say.
+				if stopped {
+					aCtx.sendTaskStatusUpdate(a2aproto.TaskStateWorking, fmt.Sprintf("\U0001F6D1 Stop requested, stopping after %d stream messages, %d remaining", count-1, (streamCount-count+1)))
+				}
 				return false, nil
 			}
 			delay = aCtx.delay.Compute()
@@ -89,10 +94,12 @@ func (ab *AgentBehaviorStream) sendStream(aCtx *AgentContext) (string, error) {
 				log.Printf("Failed to wait before next step with error: %s", err.Error())
 				return false, err
 			}
-			// Every message is made of the text of the request, not of the message before it.
-			msg := strings.ReplaceAll(text, "{current}", strconv.Itoa(count))
-			msg = strings.ReplaceAll(msg, "{total}", strconv.Itoa(streamCount))
-			msg = fmt.Sprintf("Result# %d (of %d): %s", count, streamCount, msg)
+			// Every message is made of the text of the request, not of the message before it, and has the chunk of the
+			// payload that it is the turn of.
+			msg := fmt.Sprintf("Result# %d (of %d): %s", count, streamCount, expandStreamText(text, count, streamCount))
+			if chunk != "" {
+				msg = fmt.Sprintf("%s, payload: %s", msg, expandStreamText(chunk, count, streamCount))
+			}
 			if delay > 0 {
 				msg = fmt.Sprintf("%s, after delay %s", msg, delay)
 			}
@@ -114,6 +121,12 @@ func (ab *AgentBehaviorStream) sendStream(aCtx *AgentContext) (string, error) {
 		return "Stream finished due to stop requested \U0001F6D1", nil
 	}
 	return "Stream finished \U000026F3", nil
+}
+
+// expandStreamText replaces the placeholders of the text with the number of the message and the total count.
+func expandStreamText(text string, count, total int) string {
+	text = strings.ReplaceAll(text, "{current}", strconv.Itoa(count))
+	return strings.ReplaceAll(text, "{total}", strconv.Itoa(total))
 }
 
 // processStop records a stop, and an error with it, if the input asks for them, and reports whether it was a stop.

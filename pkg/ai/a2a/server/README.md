@@ -74,13 +74,13 @@ Behaviour of a forced status:
 | statuses | []int | none, required | HTTP status codes to force (`0` is taken as `200`). One is picked at random for each matching call. `400` with `no status` if empty, `invalid status` if negative. |
 | times | int | `0` (until cleared) | Number of matching calls to force the status for. `0` or `-1` = no limit; below `-1` is `400 invalid status times`. |
 | match | StatusMatch | none (matches every call, of any method) | What the status applies to. |
-| port | int | the request's port | The port that the status is for, can be given to configure another port. `GET` reports `0` for the statuses that were added with the `set` APIs. |
-| lastStatusIndex, lastStatus, statusCount | int | | Output only. Reported by `GET`, but not updated: they stay `0`. |
+| port | int | the request's port | The port that the status is for, can be given to configure another port. The port of a status that was added with the `set` APIs is the port of the request. |
+| lastStatusIndex, lastStatus, statusCount | int | | Output only. Reported by `GET`: how many times the status was given (`statusCount`), the last status that was given (`lastStatus`) and its index in `statuses` (`lastStatusIndex`, from `0`). All are `0` until the status is given. |
 
 |StatusMatch field|Data Type|Description|
 |---|---|---|
-| uri | object | URI match, all the given parts must hold: `prefix`, `exact`, `regex` (strings, matched against the lower-cased request path, the regex case-insensitively), `not` (bool, negates the parts). Give `prefix` in lower case (it is compared as it is to the lower-cased path; `exact` and `regex` ignore the case). A call to the agent endpoint is matched with the path of the card's `url` (with or without the trailing slash, as the card has it), whether or not the call has the trailing slash. An invalid `regex` is a `400`. |
-| headers | []object | Header matches, all must hold: `header` (name, **give it in lower case**: the request headers are looked up by their lower-cased names, so a name with upper case letters never matches, and with `present: false` it always does), `value` (optional, case-insensitive equal), `present` (bool, default `true`; `false` = header must be absent). The `set` APIs lower-case the header name for you. |
+| uri | object | URI match, all the given parts must hold: `prefix`, `exact`, `regex` (strings, matched against the lower-cased request path, the regex case-insensitively), `not` (bool, negates the parts). The `prefix` and `exact` URIs are lower-cased when the config is applied, and `regex` ignores the case, so they match whatever case they are given in. A call to the agent endpoint is matched with the path of the card's `url` (with or without the trailing slash, as the card has it), whether or not the call has the trailing slash. An invalid `regex` is a `400`. |
+| headers | []object | Header matches, all must hold: `header` (name, matched whatever case it is given in: it is lower-cased when the config is applied, and shows in lower case in what `GET` reports), `value` (optional, case-insensitive equal), `present` (bool, default `true`; `false` = header must be absent). |
 | methods | []string | HTTP methods that the status applies to. Without it every method matches (the `set` APIs default to `POST` instead). |
 
 ```
@@ -186,7 +186,7 @@ Exactly one of these should be set to `true`. Determines how the agent processes
 |Field|Data Type|Description|
 |---|---|---|
 | echo      | bool | Unary (`message/send`): replies with a `data` part holding the echo of the HTTP request (`Goto-*`/`Request-*` fields and headers, as JSON text). Streaming (`message/stream`): reports an event with the received message text, then completes with `Echo Response Sent`. |
-| stream    | bool | Streams `streamCount` messages, as set by the agent's response payload (`config.response`, see [Payload](#payload-response)). Each message is `Result# N (of M): <text of the request>, after delay D, total stream time: T`: what the payload's `textStream`, `jsonStream` or `rawStream` hold is not sent, they only give the default `streamCount` (their number). An agent without a response payload reports `No Response Configured`. Supports only streaming (`message/stream`); `message/send` fails with `500` `doesn't support Unary behavior`. |
+| stream    | bool | Streams `streamCount` messages, as set by the agent's response payload (`config.response`, see [Payload](#payload-response)). Each message is `Result# N (of M): <text of the request>, payload: <chunk>, after delay D, total stream time: T`: the chunks of the payload's `textStream`, `jsonStream` or `rawStream` are sent in turn (the first one again after the last), with `{current}` and `{total}` in them replaced as they are in the text of the request, and their number is the default `streamCount`. A payload that is not a stream (`json`, `text` or `raw` only) gives one message, when the request asks for a count (e.g. `go 2`), with its text as the chunk; without a count a stream of a payload that has no chunks has no message. An agent without a response payload reports `No Response Configured`. Supports only streaming (`message/stream`); `message/send` fails with `500` `doesn't support Unary behavior`. |
 | federate  | bool | Delegates to downstream MCP tools and/or A2A agents based on trigger keywords. |
 | httpProxy | bool | Placeholder: the agent is accepted, but it doesn't do anything yet. A `message/send` to it fails with `500` `processor returned nil result`. |
 
@@ -218,7 +218,7 @@ Exactly one of these should be set to `true`. Determines how the agent processes
 | jsonStream  | []object | Array of JSON chunks for streaming. |
 | rawStream   | []any    | Array of raw chunks for streaming. |
 
-Only one kind of content is kept, in this order: a stream (when `streamCount` is above `0`, or a `textStream`, `jsonStream` or `rawStream` is given), else `json`, else `text`, else `raw`. A `stream` agent reads only the stream settings of the payload (see the `stream` [behavior](#agentbehavior)), the other agents don't use the payload.
+Only one kind of content is kept, in this order: a stream (when `streamCount` is above `0`, or a `textStream`, `jsonStream` or `rawStream` is given), else `json`, else `text`, else `raw`. A `stream` agent reads the stream settings and the chunks of the payload (see the `stream` [behavior](#agentbehavior)), the other agents don't use the payload.
 
 #### DelegateConfig
 |Field|Data Type|Description|
@@ -229,7 +229,7 @@ Only one kind of content is kept, in this order: a stream (when `streamCount` is
 | maxCalls | int                          | Maximum number of tool and agent delegates to invoke per request (default `1`, applied when the agent has tool or agent delegates). |
 | parallel | bool                         | Whether to invoke matched delegates in parallel. |
 
-The key of each delegate is its name: it is how a message selects the delegate directly (`name:[...]` input hint, or a target hint, see [Agent behaviors and message hints](#agent-behaviors)). A `triggers` entry is used as a case-insensitive regular expression that is searched for in the message text (a trigger matches wherever it appears in the text, e.g. `echo` also matches `echoing`), so use plain words: a trigger that isn't a valid regular expression (e.g. `c++`, `(`) makes the add request panic (the server logs it, the connection is closed with an empty reply, and the agent isn't added).
+The key of each delegate is its name: it is how a message selects the delegate directly (`name:[...]` input hint, or a target hint, see [Agent behaviors and message hints](#agent-behaviors)). A `triggers` entry is used as a case-insensitive regular expression that is searched for in the message text (a trigger matches wherever it appears in the text, e.g. `echo` also matches `echoing`), so use plain words: a trigger that isn't a valid regular expression (e.g. `c++`, `(`) fails the add with `400` (`Agent [name] has an invalid trigger [(]: error parsing regexp: ...`, or `Tool [name] ...`), and the agent isn't added; the other agents of the request are added.
 
 #### DelegateToolCall
 |Field|Data Type|Description|
@@ -491,7 +491,7 @@ curl -s -X POST http://localhost:8080/a2a/agents/add \
     }
   ]'
 
-# Example 2: Streaming agent with response payload (the number of chunks sets the default streamCount; the text of the chunks is not sent)
+# Example 2: Streaming agent with response payload (the chunks are sent in turn, and their number is the default streamCount)
 curl -s -X POST http://localhost:8080/a2a/agents/add \
   -H "Content-Type: application/json" \
   -d '[
@@ -682,8 +682,7 @@ curl -s -X POST http://localhost:8080/a2a/agents/my-stream-agent/payload \
   }'
 
 # --- POST /a2a/agents/{agent}/payload (JSON payload variant) ---
-# Accepted for any agent, but only a stream agent reads its payload, and only the stream settings of it: this one has
-# no effect on the echo agent.
+# Accepted for any agent, but only a stream agent reads its payload: this one has no effect on the echo agent.
 curl -s -X POST http://localhost:8080/a2a/agents/my-echo-agent/payload \
   -H "Content-Type: application/json" \
   -d '{
@@ -748,9 +747,9 @@ curl -s -X POST http://localhost:8080/a2a/agents/my-echo-agent/status/configure 
   -H "Content-Type: application/json" \
   -d '{"statuses":[500,501],"times":3,"match":{"uri":{"regex":"/agent/my-.*"},"methods":["POST"]}}'
 
-# Force 418 once, for a call that has header X-Chaos: yes (any method). The header name is given in lower case.
+# Force 418 once, for a call that has header X-Chaos: yes (any method). The header name matches in any case.
 curl -s -X POST http://localhost:8080/a2a/agents/my-echo-agent/status/configure \
-  -d '{"statuses":[418],"times":1,"match":{"headers":[{"header":"x-chaos","value":"yes"}]}}'
+  -d '{"statuses":[418],"times":1,"match":{"headers":[{"header":"X-Chaos","value":"yes"}]}}'
 
 # --- POST /a2a/agents/{agent}/status/clear ---
 # Clears all forced statuses of the current port.

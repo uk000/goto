@@ -81,6 +81,11 @@ func invokeAgent(w http.ResponseWriter, r *http.Request, stream bool) {
 		util.SendBadRequest(w, r, "Failed to parse payload with error [%s]", err.Error())
 		return
 	}
+	if call == nil {
+		// A payload of null (or YAML that is empty) is decoded into the pointer, and leaves it nil.
+		util.SendBadRequest(w, r, "Failed to parse payload with error [no agent call in the payload]")
+		return
+	}
 	if name != "" {
 		call.Name = name
 	}
@@ -124,6 +129,13 @@ func invokeAgent(w http.ResponseWriter, r *http.Request, stream bool) {
 	w.WriteHeader(status)
 	util.AddLogMessage(msg, r)
 	if stream {
+		if !util.IsNil(err) {
+			// The status was sent with the first chunk, if there was one, so the failure is told in the last object.
+			if headers == nil {
+				headers = map[string]any{}
+			}
+			headers["error"] = err.Error()
+		}
 		util.WriteJsonPayload(w, headers)
 		util.AddLogMessage(msg, r)
 	} else {
@@ -152,7 +164,8 @@ func streamAgentResponse(agent string, stream bool, output map[string]map[string
 			fw = f
 		}
 	}
-	messages := []string{}
+	// The messages of each request are collected under its own ID.
+	messages := map[string][]string{}
 	send := func(id, msg string, data map[string]any, other any) {
 		if stream && fw != nil {
 			if msg != "" {
@@ -182,8 +195,8 @@ func streamAgentResponse(agent string, stream bool, output map[string]map[string
 			} else if !util.IsNil(other) {
 				output[id][msg] = other
 			} else if msg != "" {
-				messages = append(messages, msg)
-				output[id]["messages"] = messages
+				messages[id] = append(messages[id], msg)
+				output[id]["messages"] = messages[id]
 			}
 		}
 	}

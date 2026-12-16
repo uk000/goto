@@ -24,6 +24,7 @@ import (
 	"goto/pkg/server/request/timeout"
 	"goto/pkg/server/request/tracking"
 	"goto/pkg/server/request/uri"
+	"goto/pkg/server/request/validation"
 	"goto/pkg/util"
 
 	"github.com/gorilla/mux"
@@ -32,7 +33,7 @@ import (
 var (
 	Middleware         = middleware.NewMiddleware("request", setRoutes, middlewareFunc)
 	requestMiddlewares = []*middleware.Middleware{timeout.Middleware, filter.Middleware}
-	CoreMiddlewares    = []*middleware.Middleware{tracking.Middleware, uri.Middleware}
+	CoreMiddlewares    = []*middleware.Middleware{tracking.Middleware, uri.Middleware, validation.Middleware}
 )
 
 // setRoutes registers the core and request middleware routes under both /server/request and /request.

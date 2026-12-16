@@ -24,6 +24,7 @@ import (
 	"goto/pkg/types"
 	"goto/pkg/util"
 	"goto/pkg/util/timeline"
+	"io"
 	"log"
 	"maps"
 	"net/http"
@@ -63,6 +64,48 @@ type A2ASession struct {
 	// mu serializes what the concurrent requests of the session report (to the callback and to the progress channels),
 	// since the callbacks and the consumers of the channels are not written for being called concurrently.
 	mu sync.Mutex
+	// readErrs has the error that ended the reading of the response body of a request (by request ID), if it wasn't the
+	// end of the body. The client library only logs it, and then closes the stream of events as it does at the end.
+	readErrs   map[string]error
+	readErrsMu sync.Mutex
+}
+
+// bodyErrRecorder reports the error that ends the reading of a response body, when that isn't its end or a cancellation.
+type bodyErrRecorder struct {
+	io.ReadCloser
+	record func(error)
+}
+
+// Read reads from the body, and reports the error that isn't the end of it.
+func (b *bodyErrRecorder) Read(p []byte) (n int, err error) {
+	n, err = b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		if !errors.Is(err, context.Canceled) {
+			b.record(err)
+		}
+		// A read that fails is the last one. The response is completed here (its headers are stored, as they are at the
+		// end of the body), and not later by the client library that closes the body after it has ended the stream of
+		// events, when the caller has the call that is done reading what the response stored.
+		b.ReadCloser.Close()
+	}
+	return
+}
+
+// recordReadErr remembers the error of reading the response of the request.
+func (acs *A2ASession) recordReadErr(requestID string, err error) {
+	acs.readErrsMu.Lock()
+	defer acs.readErrsMu.Unlock()
+	if acs.readErrs == nil {
+		acs.readErrs = map[string]error{}
+	}
+	acs.readErrs[requestID] = err
+}
+
+// readErr gives the error of reading the response of the request, if there was one.
+func (acs *A2ASession) readErr(requestID string) error {
+	acs.readErrsMu.Lock()
+	defer acs.readErrsMu.Unlock()
+	return acs.readErrs[requestID]
 }
 
 // errCollector collects the errors of the requests that run concurrently, by request ID.
@@ -336,6 +379,8 @@ func (acs *A2ASession) Handle(ctx context.Context, client *http.Client, req *htt
 			acs.Result.storeHeaders(requestID, req.Header, resp.Header, resp.StatusCode)
 			acs.Result.recordUpstreamStatuses(rs, upstreamStatuses)
 		})
+		// What reads the body is the client library, which doesn't tell how a stream of events that it reads ended.
+		resp.Body = &bodyErrRecorder{ReadCloser: resp.Body, record: func(err error) { acs.recordReadErr(requestID, err) }}
 	}
 	if !util.IsNil(err) {
 		return nil, fmt.Errorf("a2aClient.httpRequestHandler: http request failed: %w", err)
@@ -414,6 +459,12 @@ func (acs *A2ASession) processStreamResponse(id string, eventChan <-chan a2aprot
 				if acs.ctx.Err() != nil {
 					msg := fmt.Sprintf("Context error after stream close: %v", acs.ctx.Err())
 					e.add(id, errors.New(msg))
+				} else if err := acs.readErr(id); err != nil {
+					// The stream was cut short (by the timeout of the request, or a failing connection), which is not
+					// the end of it that the agent sent.
+					msg := fmt.Sprintf("ERROR: Stream ended before it was completed: %v", err)
+					e.add(id, errors.New(msg))
+					log.Println(msg)
 				}
 				return
 			}

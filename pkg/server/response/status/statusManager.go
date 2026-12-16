@@ -153,26 +153,8 @@ func (s *StatusManager) ApplyStatusConfig(port int, sc *StatusConfig) (err error
 	if sc.Times == 0 {
 		sc.Times = -1
 	}
-	if sc.Match == nil {
-		sc.Match = &StatusMatch{}
-	}
-	if sc.Match.URIMatch == nil {
-		sc.Match.URIMatch = &StatusURIMatch{}
-	}
-	if sc.Match.URIMatch.Regex != "" {
-		// Request URIs are matched in lower case, as they are for the prefix and the exact URI.
-		if sc.Match.URIMatch.regexp, err = regexp.Compile("(?i)" + sc.Match.URIMatch.Regex); err != nil {
-			return err
-		}
-	}
-	if sc.Match.HeaderMatches == nil {
-		sc.Match.HeaderMatches = []*StatusHeaderMatch{}
-	}
-	t := true
-	for _, m := range sc.Match.HeaderMatches {
-		if m.Present == nil {
-			m.Present = &t
-		}
+	if sc.Match, err = normalizedMatch(sc.Match); err != nil {
+		return err
 	}
 	if sc.Port <= 0 {
 		sc.Port = port
@@ -186,6 +168,49 @@ func (s *StatusManager) ApplyStatusConfig(port int, sc *StatusConfig) (err error
 	// manager and count it down.
 	s.PortStatus[sc.Port] = append(s.PortStatus[sc.Port], sc.snapshot())
 	return nil
+}
+
+// normalizedMatch returns a copy of the match that is ready to be used. Requests are matched in lower case (their URI and
+// their header names), so the prefix, the exact URI and the header names are given in lower case, whatever case they
+// were configured in. The regex is compiled (it matches in any case), and a header is required to be present unless
+// the match says otherwise.
+func normalizedMatch(m *StatusMatch) (*StatusMatch, error) {
+	n := &StatusMatch{HeaderMatches: []*StatusHeaderMatch{}}
+	if m != nil {
+		n.MethodMatch = m.MethodMatch
+	}
+	u := StatusURIMatch{}
+	if m != nil && m.URIMatch != nil {
+		u = *m.URIMatch
+	}
+	u.Prefix = strings.ToLower(u.Prefix)
+	u.Exact = strings.ToLower(u.Exact)
+	u.regexp = nil
+	if u.Regex != "" {
+		// Request URIs are matched in lower case, as they are for the prefix and the exact URI.
+		re, err := regexp.Compile("(?i)" + u.Regex)
+		if err != nil {
+			return nil, err
+		}
+		u.regexp = re
+	}
+	n.URIMatch = &u
+	if m != nil {
+		for _, hm := range m.HeaderMatches {
+			if hm == nil {
+				continue
+			}
+			c := *hm
+			c.Header = strings.ToLower(strings.TrimSpace(c.Header))
+			present := true
+			if c.Present != nil {
+				present = *c.Present
+			}
+			c.Present = &present
+			n.HeaderMatches = append(n.HeaderMatches, &c)
+		}
+	}
+	return n, nil
 }
 
 // snapshot returns a copy of the config, which is safe to read, report and return while requests use the original.
@@ -329,6 +354,7 @@ func (s *StatusManager) SetStatusFor(port int, uriExact, uriPrefix, header, head
 		sc.SetStatus(statusCodes, times)
 	} else {
 		sc = newStatusConfig(uriExact, uriPrefix, header, headerValue, methods, statusCodes, times, present)
+		sc.Port = port
 		s.PortStatus[port] = append(s.PortStatus[port], sc)
 	}
 	// A copy, as the caller reports it while requests use the config.
@@ -471,7 +497,7 @@ func (sm *StatusMatch) match(uri string, headers map[string]string, method strin
 
 // match tells if the headers satisfy the match: the header is absent if it is not meant to be present, else present and equal to the value if one is set.
 func (m *StatusHeaderMatch) match(headers map[string]string) bool {
-	hv, present := headers[m.Header]
+	hv, present := headers[strings.ToLower(m.Header)]
 	if !*m.Present {
 		return !present
 	}
@@ -524,10 +550,16 @@ func (s *StatusConfig) GetStatus() (status int, times int) {
 		if s.Times >= 1 {
 			s.Times--
 		}
-		if len(s.Statuses) == 1 {
-			return s.Statuses[0], s.Times
-		} else if len(s.Statuses) > 1 {
-			return types.RandomFrom(s.Statuses), s.Times
+		if len(s.Statuses) > 0 {
+			index := 0
+			if len(s.Statuses) > 1 {
+				index = types.Random(len(s.Statuses))
+			}
+			status = s.Statuses[index]
+			s.StatusCount++
+			s.LastStatus = status
+			s.LastStatusIndex = index
+			return status, s.Times
 		}
 	}
 	return 0, 0

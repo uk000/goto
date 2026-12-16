@@ -126,16 +126,16 @@ curl localhost:8080/response/status/flipflop
 | port | int | the port the request is sent to | Port the config applies to |
 | statuses | []int | none, **required** | One or more status codes; a random one is picked per request. `0` is treated as `200`. Empty list gets `400 no status`; negative gets `400 invalid status` (codes > 999 are not rejected, see above) |
 | times | int | `-1` (forever) | Number of requests the config applies to. `0` is treated as `-1`; values below `-1` get `400 invalid status times` |
-| match.uri.exact | string | "" | Full request URI (path + query, lower-cased) must equal this |
-| match.uri.prefix | string | "" | Request URI must start with this (lower-cased) |
+| match.uri.exact | string | "" | Full request URI (path + query) must equal this, whatever the case (the value is lower-cased when the config is applied, and the request URI is matched in lower case) |
+| match.uri.prefix | string | "" | Request URI must start with this, whatever the case (lower-cased like `exact`) |
 | match.uri.regex | string | "" | Case-insensitive regex that must match the request URI (invalid regex gets `400`) |
 | match.uri.not | bool | false | Negates the exact/prefix/regex conditions |
-| match.headers[].header | string | | Header name. **Must be given in lower case**: names are compared against lower-cased request header names, so `X-Foo` never matches |
+| match.headers[].header | string | | Header name, in any case: it is lower-cased when the config is applied, and compared with the lower-cased request header names. The reports show it in lower case |
 | match.headers[].value | string | "" | Header value, compared case-insensitively. Empty means any value |
 | match.headers[].present | bool | true | `false` means the header must be absent |
 | match.methods | []string | all | HTTP methods the config applies to (case-insensitive) |
 
-All of `uri`, `headers` and `methods` that are given must match (AND). The response is `200` with the stored config as JSON (including `lastStatusIndex`, `lastStatus`, `statusCount` counters), or `400` with `Failed to parse status config with error: ...`.
+All of `uri`, `headers` and `methods` that are given must match (AND). The response is `200` with the stored config as JSON (including the `lastStatusIndex`, `lastStatus` and `statusCount` counters: how many times the config gave its status, the last status that it gave and the index of that status in `statuses`, from `0`; all `0` until the config is used, and reported as they change by `GET /response/status`), or `400` with `Failed to parse status config with error: ...`.
 
 Minimal:
 ```

@@ -61,6 +61,11 @@ func call(w http.ResponseWriter, r *http.Request) {
 		util.SendBadRequest(w, r, "Failed to parse payload with error [%s]", err.Error())
 		return
 	}
+	// A payload of `null` decodes into the pointer, and leaves it nil.
+	if call == nil {
+		util.SendBadRequest(w, r, "Failed to parse payload with error [no call in the payload]")
+		return
+	}
 	if call.Service == "" || call.Method == "" || call.Endpoint == "" || call.Payloads == nil {
 		util.SendBadRequest(w, r, "Invalid payload: %+v", call)
 		return

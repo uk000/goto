@@ -509,7 +509,15 @@ func processRemoteOtherData(callId string, remoteResult map[string]any, output m
 	}
 }
 
+// triggerRegexp compiles a trigger of a delegate: a case-insensitive regular expression that matches where the trigger
+// stands as a word of the input.
+func triggerRegexp(trigger string) (*regexp.Regexp, error) {
+	return regexp.Compile(fmt.Sprintf("(?i)%s%s%s", util.BeforeRegex, trigger, util.AfterRegex))
+}
+
 // prepareDelegates validates the delegates, gives them trackers, and indexes the tools and agents by their triggers.
+// The triggers are given by the user, and the delegates are not changed when one of them (or any of the delegates) isn't
+// valid: the error tells which.
 func (ab *AgentBehaviorFederate) prepareDelegates() error {
 	if ab.agent.Config == nil || ab.agent.Config.Delegates == nil {
 		return nil
@@ -518,46 +526,65 @@ func (ab *AgentBehaviorFederate) prepareDelegates() error {
 		return nil
 	}
 	d := ab.agent.Config.Delegates
-	var nilToolCall *model.DelegateToolCall
-	var nilAgentCall *model.DelegateAgentCall
+	agentTriggers := map[string][]*regexp.Regexp{}
+	toolTriggers := map[string][]*regexp.Regexp{}
 	for name, a := range d.Agents {
 		if a == nil || a.AgentCall == nil {
 			return fmt.Errorf("Missing agent call spec for [%s]", name)
 		}
-		a.Tracker = model.NewDelegateTracker()
-		if len(a.Triggers) == 0 {
-			log.Printf("Agent [%s] has no triggers, will never trigger", name)
-		}
 		for _, trigger := range a.Triggers {
-			triple := types.NewTriple(types.NewPair(trigger, regexp.MustCompile(fmt.Sprintf("(?i)%s%s%s", util.BeforeRegex, trigger, util.AfterRegex))), nilToolCall, a)
-			if dInfos := ab.triggers[trigger]; dInfos != nil {
-				ab.triggers[trigger] = append(dInfos, triple)
-			} else {
-				ab.triggers[trigger] = DelegateTriggerArr{triple}
+			re, err := triggerRegexp(trigger)
+			if err != nil {
+				return fmt.Errorf("Agent [%s] has an invalid trigger [%s]: %w", name, trigger, err)
 			}
+			agentTriggers[name] = append(agentTriggers[name], re)
 		}
 	}
 	for name, t := range d.Tools {
 		if t == nil || t.ToolCall == nil {
 			return fmt.Errorf("Missing tool call spec for [%s]", name)
 		}
-		if len(t.Triggers) == 0 {
-			log.Printf("Tool [%s] has no triggers, will never trigger", name)
-		}
-		t.Tracker = model.NewDelegateTracker()
 		for _, trigger := range t.Triggers {
-			triple := types.NewTriple(types.NewPair(trigger, regexp.MustCompile(fmt.Sprintf("(?i)%s%s%s", util.BeforeRegex, trigger, util.AfterRegex))), t, nilAgentCall)
-			if dInfos := ab.triggers[trigger]; dInfos != nil {
-				ab.triggers[trigger] = append(dInfos, triple)
-			} else {
-				ab.triggers[trigger] = DelegateTriggerArr{triple}
+			re, err := triggerRegexp(trigger)
+			if err != nil {
+				return fmt.Errorf("Tool [%s] has an invalid trigger [%s]: %w", name, trigger, err)
 			}
+			toolTriggers[name] = append(toolTriggers[name], re)
 		}
 	}
 	for name, h := range d.HTTP {
 		if h == nil {
 			return fmt.Errorf("Missing http call spec for [%s]", name)
 		}
+	}
+	var nilToolCall *model.DelegateToolCall
+	var nilAgentCall *model.DelegateAgentCall
+	addTrigger := func(trigger string, triple *types.Triple[*types.Pair[string, *regexp.Regexp], *model.DelegateToolCall, *model.DelegateAgentCall]) {
+		if dInfos := ab.triggers[trigger]; dInfos != nil {
+			ab.triggers[trigger] = append(dInfos, triple)
+		} else {
+			ab.triggers[trigger] = DelegateTriggerArr{triple}
+		}
+	}
+	for name, a := range d.Agents {
+		a.Tracker = model.NewDelegateTracker()
+		if len(a.Triggers) == 0 {
+			log.Printf("Agent [%s] has no triggers, will never trigger", name)
+		}
+		for i, trigger := range a.Triggers {
+			addTrigger(trigger, types.NewTriple(types.NewPair(trigger, agentTriggers[name][i]), nilToolCall, a))
+		}
+	}
+	for name, t := range d.Tools {
+		if len(t.Triggers) == 0 {
+			log.Printf("Tool [%s] has no triggers, will never trigger", name)
+		}
+		t.Tracker = model.NewDelegateTracker()
+		for i, trigger := range t.Triggers {
+			addTrigger(trigger, types.NewTriple(types.NewPair(trigger, toolTriggers[name][i]), t, nilAgentCall))
+		}
+	}
+	for _, h := range d.HTTP {
 		h.Tracker = model.NewDelegateTracker()
 	}
 	if d.MaxCalls <= 0 {
